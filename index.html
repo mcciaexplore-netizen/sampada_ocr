@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#003a62">
+<title>Sampada OCR</title>
+<link rel="icon" href="logo.png">
+<style>
+:root{
+  /* MCCIA brand: blue and green from the logo, navy from mcciapune.com */
+  --navy:#003a62; --navy-deep:#00263f; --bg:#f3f6f9; --line:#d6e0e8; --muted:#4f6375; --red:#b3172f; --paper:#fff; --ink:#12263a;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+header{display:flex;align-items:center;gap:.7rem;padding:calc(.6rem + env(safe-area-inset-top)) 16px .6rem;background:var(--paper);border-bottom:1px solid var(--line)}
+header img{height:28px}
+h1{margin:0;font-size:1.05rem;color:var(--navy)}
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:.75rem;padding:12px 16px calc(12px + env(safe-area-inset-bottom));width:100%;max-width:640px;margin:0 auto}
+
+.cam{flex:1;min-height:0;position:relative;border-radius:14px;overflow:hidden;background:var(--navy-deep)}
+.cam video,.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.hint{position:absolute;left:0;right:0;bottom:0;margin:0;padding:.6rem .8rem;text-align:center;color:#fff;font-size:.9rem;font-weight:600;background:rgba(0,20,35,.7)}
+.reading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:rgba(0,38,63,.72);color:#fff;font-weight:700}
+.reading::before{content:"";width:2.4rem;height:2.4rem;border:4px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:turn .9s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.reading::before{animation:none}}
+
+.result{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:.75rem}
+.result img{width:100%;max-height:28vh;object-fit:contain;border-radius:10px;background:var(--navy-deep)}
+label{display:flex;flex-direction:column;gap:.25rem;font-size:.85rem;font-weight:600;color:var(--muted)}
+input,textarea{font:inherit;font-size:1.05rem;font-weight:400;color:var(--ink);width:100%;padding:.65rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+textarea{resize:vertical}
+.msg{margin:0;min-height:1.4em;font-size:.9rem;font-weight:600;color:var(--red)}
+.msg.ok{color:var(--navy)}
+
+.bar{display:flex;gap:.7rem}
+.btn{min-height:56px;padding:0 1.1rem;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:12px;
+  background:var(--paper);color:var(--navy);font:inherit;font-weight:700;cursor:pointer;touch-action:manipulation}
+.btn.main{flex:1;background:var(--navy);border-color:var(--navy);color:#fff;font-size:1.1rem}
+.btn:disabled{opacity:.5}
+:focus-visible{outline:3px solid #1a6fb0;outline-offset:2px}
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt="MCCIA"><h1>Sampada OCR</h1></header>
+<main>
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted></video>
+    <img id="frozen" alt="" hidden>
+    <p class="hint" id="hint" role="status"></p>
+    <div class="reading" id="reading" role="status" hidden>Reading…</div>
+  </div>
+
+  <div class="result" id="result" hidden>
+    <img id="shot" alt="The photo that was scanned">
+    <label>Name<input id="name" autocomplete="off"></label>
+    <label>Address<textarea id="address" rows="3" autocomplete="off"></textarea></label>
+    <label>Sampada issue<input id="issue" autocomplete="off"></label>
+    <p class="msg" id="msg" role="status"></p>
+  </div>
+
+  <div class="bar" id="camBar">
+    <label class="btn" for="file" id="upload">Upload photo</label>
+    <button type="button" class="btn" id="cancel" hidden>Cancel</button>
+    <button type="button" class="btn main" id="capture" disabled>Scan</button>
+  </div>
+  <div class="bar" id="resultBar" hidden>
+    <button type="button" class="btn" id="copy">Copy</button>
+    <button type="button" class="btn main" id="next">Scan next</button>
+  </div>
+  <input type="file" id="file" accept="image/*" capture="environment" hidden>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const HINT = 'Fit the address label and the “SAMPADA month year” footer in view';
+let mode = 'camera', stream = null, camJob = 0, scanJob = 0;
+
+function setMode(m) {
+  mode = m;
+  const result = m === 'result', reading = m === 'reading';
+  $('cam').hidden = $('camBar').hidden = result;
+  $('result').hidden = $('resultBar').hidden = !result;
+  $('frozen').hidden = $('reading').hidden = $('cancel').hidden = !reading;
+  $('upload').hidden = $('hint').hidden = reading;
+  $('capture').disabled = m !== 'camera' || !stream;
+}
+
+function stopCamera() {
+  camJob++;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('video').srcObject = null;
+  $('capture').disabled = true;
+}
+
+async function startCamera(message) {
+  stopCamera();
+  scanJob++;
+  setMode('camera');
+  $('hint').textContent = message || HINT;
+  const job = camJob, fail = 'Camera not available. Use “Upload photo”.';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('hint').textContent = fail; return; }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (job !== camJob) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; $('video').srcObject = s;
+    await $('video').play().catch(() => {});
+    if (job === camJob) $('capture').disabled = false;
+  } catch (e) {
+    if (job === camJob) $('hint').textContent = fail;
+  }
+}
+
+async function scan(src, w, h) {
+  const k = Math.min(1, 1600 / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', 0.85);
+  stopCamera();
+  const job = ++scanJob;
+  $('frozen').src = $('shot').src = url;
+  setMode('reading');
+
+  let status = 0, d = {};
+  try {
+    const r = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: url.slice(url.indexOf(',') + 1) }), signal: AbortSignal.timeout(30000) });
+    status = r.status; d = await r.json();
+  } catch (e) {}
+  if (job !== scanJob) return;   // cancelled meanwhile
+
+  if (status !== 200 || !(d.name || d.address || d.issue)) {
+    startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 503 ? 'The scanner server is not set up yet.'
+      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : 'Could not read it. Move closer, avoid glare and scan again.');
+    return;
+  }
+  $('name').value = d.name; $('address').value = d.address; $('issue').value = d.issue;
+  const missing = [['name', d.name], ['address', d.address], ['month', d.issue]].filter(x => !x[1]).map(x => x[0]);
+  say(missing.length ? 'Not found: ' + missing.join(', ') + '. Type it in or scan again.' : 'Check the details.', !missing.length);
+  setMode('result');
+}
+
+function say(text, ok) { $('msg').textContent = text; $('msg').classList.toggle('ok', ok); }
+
+$('capture').onclick = () => { const v = $('video'); if (v.videoWidth) scan(v, v.videoWidth, v.videoHeight); };
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = '';
+  if (!f) return;
+  try { const bmp = await createImageBitmap(f); scan(bmp, bmp.width, bmp.height); }
+  catch (e) { startCamera('That photo could not be opened. Please try another.'); }
+};
+$('cancel').onclick = $('next').onclick = () => startCamera();
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText([$('name').value, $('address').value, $('issue').value].join('\n'));
+    say('Copied.', true);
+  } catch (e) { say('Could not copy. Select the text and copy it.', false); }
+};
+// release the camera while the app is in the background, and take it back on return
+document.addEventListener('visibilitychange', () => {
+  if (mode !== 'camera') return;
+  if (document.hidden) stopCamera(); else startCamera();
+});
+startCamera();
+</script>
+</body>
+</html>
