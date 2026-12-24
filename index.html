@@ -3,88 +3,192 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#003a62">
+<meta name="theme-color" content="#00131f">
 <title>Sampada OCR</title>
 <link rel="icon" href="logo.png">
 <style>
 :root{
   /* MCCIA brand: blue and green from the logo, navy from mcciapune.com */
-  --navy:#003a62; --navy-deep:#00263f; --bg:#f3f6f9; --line:#d6e0e8; --muted:#4f6375; --red:#b3172f; --paper:#fff; --ink:#12263a;
+  --navy:#003a62; --night:#00131f; --blue:#1a6fb0; --green:#0f7337; --go:#3fd67f;
+  --bg:#f3f6f9; --line:#cbd8e2; --muted:#44596c; --red:#b3172f; --paper:#fff; --ink:#12263a;
+  --ease:cubic-bezier(.16,1,.3,1);
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
+body{margin:0;overflow:hidden;background:var(--night);color:var(--ink);-webkit-tap-highlight-color:transparent;
   font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-header{display:flex;align-items:center;gap:.7rem;padding:calc(.6rem + env(safe-area-inset-top)) 16px .6rem;background:var(--paper);border-bottom:1px solid var(--line)}
-header img{height:28px}
-h1{margin:0;font-size:1.05rem;color:var(--navy)}
-main{flex:1;min-height:0;display:flex;flex-direction:column;gap:.75rem;padding:12px 16px calc(12px + env(safe-area-inset-bottom));width:100%;max-width:640px;margin:0 auto}
+::selection{background:#b9d8f0}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;user-select:none}
+button:disabled{cursor:default}
+:focus-visible{outline:3px solid #4aa3e8;outline-offset:2px}
+.screen{position:fixed;inset:0}
+.brand{display:flex;align-items:center;gap:10px;margin:0;font-size:1.05rem;font-weight:700}
+.brand img{height:22px;box-sizing:content-box;padding:6px 9px;border-radius:9px;background:#fff}
 
-.cam{flex:1;min-height:0;position:relative;border-radius:14px;overflow:hidden;background:var(--navy-deep)}
-.cam video,.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.hint{position:absolute;left:0;right:0;bottom:0;margin:0;padding:.6rem .8rem;text-align:center;color:#fff;font-size:.9rem;font-weight:600;background:rgba(0,20,35,.7)}
-.reading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:rgba(0,38,63,.72);color:#fff;font-weight:700}
-.reading::before{content:"";width:2.4rem;height:2.4rem;border:4px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:turn .9s linear infinite}
+/* ---------- camera ---------- */
+.cam{overflow:hidden;color:#fff}
+.cam video,.cam>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.top{position:absolute;inset:0 0 auto;padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 36px calc(16px + env(safe-area-inset-left));
+  background:linear-gradient(rgba(0,19,31,.8),transparent)}
+.frame{position:absolute;pointer-events:none;inset:calc(76px + env(safe-area-inset-top)) 20px calc(216px + env(safe-area-inset-bottom))}
+.frame i{position:absolute;width:36px;height:36px;border:0 solid #fff;transition:border-color .2s}
+.frame i:nth-child(1){top:0;left:0;border-width:4px 0 0 4px;border-radius:14px 0 0 0}
+.frame i:nth-child(2){top:0;right:0;border-width:4px 4px 0 0;border-radius:0 14px 0 0}
+.frame i:nth-child(3){bottom:0;right:0;border-width:0 4px 4px 0;border-radius:0 0 14px 0}
+.frame i:nth-child(4){bottom:0;left:0;border-width:0 0 4px 4px;border-radius:0 0 0 14px}
+.holding .frame i{border-color:var(--go)}
+.hint{position:absolute;left:16px;right:16px;bottom:calc(132px + env(safe-area-inset-bottom));margin:0 auto;width:fit-content;max-width:min(34ch,calc(100% - 32px));
+  padding:8px 16px;border-radius:14px;background:rgba(0,19,31,.82);text-align:center;font-weight:600;text-wrap:balance}
+.dock{position:absolute;inset:auto 0 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;justify-items:center;
+  padding:18px 16px calc(18px + env(safe-area-inset-bottom));background:rgba(0,19,31,.72)}
+.side{min-width:76px;min-height:60px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;background:none;font-size:.82rem;font-weight:600}
+.side svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.switch{width:40px;height:24px;margin:1px 0;padding:3px;border-radius:12px;background:#5d7183;transition:background-color .2s}
+.switch::after{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .25s var(--ease)}
+[aria-pressed=true] .switch{background:var(--green)}
+[aria-pressed=true] .switch::after{transform:translateX(16px)}
+.shutter{grid-column:2;position:relative;width:84px;height:84px;padding:0;border:0;border-radius:50%;background:none}
+.shutter::after{content:"";position:absolute;inset:11px;border-radius:50%;background:#fff;transition:transform .15s var(--ease)}
+.shutter:active::after{transform:scale(.9)}
+.shutter:disabled{opacity:.4}
+.shutter svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.shutter circle{fill:none;stroke-width:5}
+.shutter .track{stroke:rgba(255,255,255,.55)}
+.shutter .fill{stroke:var(--go);stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset .12s linear}
+.upload{grid-column:1;grid-row:1}
+.auto,.cancel{grid-column:3;grid-row:1}
+.reading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(0,19,31,.66);font-size:1.1rem;font-weight:700}
+.reading::before{content:"";width:44px;height:44px;border:4px solid rgba(255,255,255,.3);border-top-color:var(--go);border-radius:50%;animation:turn .8s linear infinite}
+.reading~.dock{z-index:1}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+.flash.go{animation:flash .4s var(--ease)}
+@keyframes flash{from{opacity:.85}to{opacity:0}}
 @keyframes turn{to{transform:rotate(1turn)}}
-@media (prefers-reduced-motion:reduce){.reading::before{animation:none}}
+@keyframes rise{from{opacity:0;transform:translateY(20px)}}
 
-.result{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:.75rem}
-.result img{width:100%;max-height:28vh;object-fit:contain;border-radius:10px;background:var(--navy-deep)}
-label{display:flex;flex-direction:column;gap:.25rem;font-size:.85rem;font-weight:600;color:var(--muted)}
-input,textarea{font:inherit;font-size:1.05rem;font-weight:400;color:var(--ink);width:100%;padding:.65rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
-textarea{resize:vertical}
-.msg{margin:0;min-height:1.4em;font-size:.9rem;font-weight:600;color:var(--red)}
-.msg.ok{color:var(--navy)}
+/* ---------- result ---------- */
+.result{display:flex;flex-direction:column;background:var(--bg);animation:rise .35s var(--ease)}
+.result header{padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:var(--navy);color:#fff}
+.sheet{flex:1;min-height:0;overflow:auto;width:100%;max-width:680px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+figure{flex:none;margin:0;height:clamp(170px,32vh,440px);border-radius:14px;overflow:hidden;background:var(--night)}
+figure img{width:100%;height:100%;object-fit:contain}
+.fields{display:flex;flex-direction:column;gap:14px}
+label{display:flex;flex-direction:column;gap:5px;font-size:.9rem;font-weight:600;color:var(--muted)}
+input,textarea{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);caret-color:var(--blue);font:inherit;font-size:1.1rem;font-weight:400}
+textarea{resize:vertical;min-height:6.2em;field-sizing:content}
+.msg{margin:0;font-weight:600;color:var(--red)}
+.msg.ok{color:var(--green)}
+.result footer{display:flex;justify-content:center;gap:12px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--line)}
+.btn{min-height:56px;min-width:112px;padding:0 20px;border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--navy);font-weight:700}
+.btn.main{flex:1;max-width:520px;background:var(--navy);border-color:var(--navy);color:#fff;font-size:1.1rem}
 
-.bar{display:flex;gap:.7rem}
-.btn{min-height:56px;padding:0 1.1rem;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:12px;
-  background:var(--paper);color:var(--navy);font:inherit;font-weight:700;cursor:pointer;touch-action:manipulation}
-.btn.main{flex:1;background:var(--navy);border-color:var(--navy);color:#fff;font-size:1.1rem}
-.btn:disabled{opacity:.5}
-:focus-visible{outline:3px solid #1a6fb0;outline-offset:2px}
+/* phone or tablet held sideways: controls on the right edge, photo beside the fields */
+@media (orientation:landscape){
+  .dock{inset:0 0 0 auto;width:calc(124px + env(safe-area-inset-right));grid-template-columns:auto;grid-template-rows:1fr auto 1fr;padding:12px env(safe-area-inset-right) 12px 0}
+  .shutter{grid-column:1;grid-row:2}
+  .upload{grid-column:1;grid-row:3}
+  .auto,.cancel{grid-column:1;grid-row:1}
+  .frame{inset:76px calc(148px + env(safe-area-inset-right)) 76px calc(24px + env(safe-area-inset-left))}
+  .hint{bottom:calc(14px + env(safe-area-inset-bottom));right:calc(140px + env(safe-area-inset-right));max-width:min(46ch,calc(100% - 172px))}
+  .reading{right:calc(124px + env(safe-area-inset-right))}
+}
+@media (orientation:landscape) and (min-width:640px){
+  .sheet{max-width:1180px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(280px,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden}
+  figure{height:100%}
+  .fields{overflow:auto;padding:3px}
+}
+@media (prefers-reduced-motion:reduce){*,*::after,*::before{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<header><img src="logo.png" alt="MCCIA"><h1>Sampada OCR</h1></header>
-<main>
-  <div class="cam" id="cam">
-    <video id="video" playsinline muted></video>
-    <img id="frozen" alt="" hidden>
-    <p class="hint" id="hint" role="status"></p>
-    <div class="reading" id="reading" role="status" hidden>Reading…</div>
+<main class="screen cam" id="cam">
+  <video id="video" playsinline muted></video>
+  <img id="frozen" alt="" hidden>
+  <div class="top"><h1 class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</h1></div>
+  <div class="frame" id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <p class="hint" id="hint" role="status"></p>
+  <div class="reading" id="reading" role="status" hidden>Reading the label…</div>
+  <div class="dock">
+    <button type="button" class="side upload" id="upload">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4.5-4.5L5 21"/></svg>Upload
+    </button>
+    <button type="button" class="shutter" id="capture" aria-label="Scan now" disabled>
+      <svg viewBox="0 0 84 84" aria-hidden="true"><circle class="track" cx="42" cy="42" r="39"/><circle class="fill" id="ring" cx="42" cy="42" r="39" pathLength="100"/></svg>
+    </button>
+    <button type="button" class="side auto" id="auto" aria-pressed="true"><span class="switch" aria-hidden="true"></span>Auto scan</button>
+    <button type="button" class="side cancel" id="cancel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Cancel</button>
   </div>
+  <div class="flash" id="flash"></div>
+</main>
 
-  <div class="result" id="result" hidden>
-    <img id="shot" alt="The photo that was scanned">
-    <label>Name<input id="name" autocomplete="off"></label>
-    <label>Address<textarea id="address" rows="3" autocomplete="off"></textarea></label>
-    <label>Sampada issue<input id="issue" autocomplete="off"></label>
-    <p class="msg" id="msg" role="status"></p>
+<section class="screen result" id="result" aria-label="Scanned details" hidden>
+  <header><p class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</p></header>
+  <div class="sheet">
+    <figure><img id="shot" alt="The photo that was scanned"></figure>
+    <div class="fields">
+      <p class="msg" id="msg" role="status"></p>
+      <label>Name<input id="name" autocomplete="off"></label>
+      <label>Address<textarea id="address" rows="3" autocomplete="off"></textarea></label>
+      <label>Sampada issue<input id="issue" autocomplete="off"></label>
+    </div>
   </div>
-
-  <div class="bar" id="camBar">
-    <label class="btn" for="file" id="upload">Upload photo</label>
-    <button type="button" class="btn" id="cancel" hidden>Cancel</button>
-    <button type="button" class="btn main" id="capture" disabled>Scan</button>
-  </div>
-  <div class="bar" id="resultBar" hidden>
+  <footer>
     <button type="button" class="btn" id="copy">Copy</button>
     <button type="button" class="btn main" id="next">Scan next</button>
-  </div>
-  <input type="file" id="file" accept="image/*" capture="environment" hidden>
-</main>
+  </footer>
+</section>
+<input type="file" id="file" accept="image/*" capture="environment" hidden>
+
 <script>
 const $ = id => document.getElementById(id);
-const HINT = 'Fit the address label and the “SAMPADA month year” footer in view';
-let mode = 'camera', stream = null, camJob = 0, scanJob = 0;
+// Auto scan: the camera picture is checked every TICK ms. It is taken once it has stayed the same for HOLD ms.
+// STILL and MOVED are average brightness changes (0-255) on a small copy of the picture; DETAIL stops a bare table being scanned.
+const SIZE = 96, TICK = 120, WARMUP = 1200, HOLD = 900, STILL = 6, MOVED = 12, DETAIL = 18;
+const AUTO_KEY = 'sampadaOcr.auto';
+let auto = true, mode = 'camera', stream = null, camJob = 0, scanJob = 0;
+let note = '', needMove = false, prev = null, anchor = null, since = 0, started = 0;
+try { auto = localStorage.getItem(AUTO_KEY) !== 'off'; } catch (e) {}
+
+const probe = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d', { willReadFrequently: true });
+probe.imageSmoothingQuality = 'high';
+function sample() {
+  probe.drawImage($('video'), 0, 0, SIZE, SIZE);
+  const d = probe.getImageData(0, 0, SIZE, SIZE).data, g = new Uint8Array(SIZE * SIZE);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+  return g;
+}
+const change = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+const detail = g => { let s = 0, q = 0; for (const v of g) { s += v; q += v * v; } return Math.sqrt(q / g.length - (s / g.length) ** 2); };
+
+function watch() {
+  if (mode !== 'camera') return;
+  if (!stream || !$('video').videoWidth) return progress(0);
+  const now = performance.now(), cur = sample();
+  if (prev && change(cur, prev) > MOVED) needMove = false;
+  prev = cur;
+  if (!anchor || change(cur, anchor) > STILL) { anchor = cur; since = now; }
+  const held = now - Math.max(since, started + WARMUP);
+  const p = auto && !needMove && detail(cur) > DETAIL ? Math.min(1, Math.max(0, held / HOLD)) : 0;
+  progress(p);
+  if (p === 1) snap();
+}
+
+function progress(p) {
+  $('ring').style.strokeDashoffset = 100 - p * 100;
+  $('cam').classList.toggle('holding', p > .15);
+  const text = stream && p > .15 ? 'Hold still…' : note || (auto
+    ? 'Point at the address label and the SAMPADA footer, then hold still'
+    : 'Fit the address label and the SAMPADA footer in view, then tap the button');
+  if ($('hint').textContent !== text) $('hint').textContent = text;
+}
 
 function setMode(m) {
   mode = m;
   const result = m === 'result', reading = m === 'reading';
-  $('cam').hidden = $('camBar').hidden = result;
-  $('result').hidden = $('resultBar').hidden = !result;
+  $('cam').hidden = result;
+  $('result').hidden = !result;
   $('frozen').hidden = $('reading').hidden = $('cancel').hidden = !reading;
-  $('upload').hidden = $('hint').hidden = reading;
+  $('upload').hidden = $('auto').hidden = $('hint').hidden = $('frame').hidden = $('capture').hidden = reading;
   $('capture').disabled = m !== 'camera' || !stream;
 }
 
@@ -95,22 +199,32 @@ function stopCamera() {
   $('capture').disabled = true;
 }
 
-async function startCamera(message) {
+/** message: why we are back here. wait: do not auto scan until the picture has changed, so a bad read cannot repeat itself. */
+async function startCamera(message = '', wait = false) {
   stopCamera();
   scanJob++;
+  note = message; needMove = wait; prev = anchor = null;
   setMode('camera');
-  $('hint').textContent = message || HINT;
-  const job = camJob, fail = 'Camera not available. Use “Upload photo”.';
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('hint').textContent = fail; return; }
+  progress(0);
+  const job = camJob, fail = () => { note = 'Camera not available. Tap “Upload” to take or choose a photo.'; progress(0); };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fail();
   try {
     const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     if (job !== camJob) { s.getTracks().forEach(t => t.stop()); return; }
     stream = s; $('video').srcObject = s;
     await $('video').play().catch(() => {});
-    if (job === camJob) $('capture').disabled = false;
+    if (job === camJob) { started = performance.now(); $('capture').disabled = false; }
   } catch (e) {
-    if (job === camJob) $('hint').textContent = fail;
+    if (job === camJob) fail();
   }
+}
+
+function snap() {
+  const v = $('video');
+  if (mode !== 'camera' || !v.videoWidth) return;
+  $('flash').classList.remove('go'); void $('flash').offsetWidth; $('flash').classList.add('go');
+  if (navigator.vibrate) navigator.vibrate(40);
+  scan(v, v.videoWidth, v.videoHeight);
 }
 
 async function scan(src, w, h) {
@@ -133,7 +247,7 @@ async function scan(src, w, h) {
 
   if (status !== 200 || !(d.name || d.address || d.issue)) {
     startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 503 ? 'The scanner server is not set up yet.'
-      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : 'Could not read it. Move closer, avoid glare and scan again.');
+      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : 'Could not read it. Move closer and avoid glare.', true);
     return;
   }
   $('name').value = d.name; $('address').value = d.address; $('issue').value = d.issue;
@@ -144,25 +258,36 @@ async function scan(src, w, h) {
 
 function say(text, ok) { $('msg').textContent = text; $('msg').classList.toggle('ok', ok); }
 
-$('capture').onclick = () => { const v = $('video'); if (v.videoWidth) scan(v, v.videoWidth, v.videoHeight); };
+$('capture').onclick = snap;
+$('upload').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0]; $('file').value = '';
   if (!f) return;
   try { const bmp = await createImageBitmap(f); scan(bmp, bmp.width, bmp.height); }
-  catch (e) { startCamera('That photo could not be opened. Please try another.'); }
+  catch (e) { startCamera('That photo could not be opened. Please try another.', true); }
 };
-$('cancel').onclick = $('next').onclick = () => startCamera();
+$('auto').setAttribute('aria-pressed', auto);
+$('auto').onclick = () => {
+  auto = !auto; note = ''; anchor = null;
+  $('auto').setAttribute('aria-pressed', auto);
+  try { localStorage.setItem(AUTO_KEY, auto ? 'on' : 'off'); } catch (e) {}
+  progress(0);
+};
+$('cancel').onclick = () => startCamera('', true);
+$('next').onclick = () => startCamera();
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText([$('name').value, $('address').value, $('issue').value].join('\n'));
-    say('Copied.', true);
+    $('copy').textContent = 'Copied';
+    setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
   } catch (e) { say('Could not copy. Select the text and copy it.', false); }
 };
 // release the camera while the app is in the background, and take it back on return
 document.addEventListener('visibilitychange', () => {
   if (mode !== 'camera') return;
-  if (document.hidden) stopCamera(); else startCamera();
+  if (document.hidden) stopCamera(); else startCamera(note, needMove);
 });
+setInterval(watch, TICK);
 startCamera();
 </script>
 </body>
