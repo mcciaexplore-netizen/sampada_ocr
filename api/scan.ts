@@ -8,7 +8,8 @@ import { cleanScan } from "../src/scan.js";
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
 attachDatabasePool(pool);
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+// Tried in order, so a busy or retired model does not stop scanning.
+const GEMINI_MODELS = [process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const READS_PER_MINUTE = 40, IMAGE_MAX_BYTES = 1_500_000;
 const PROMPT = `This is a photo of the mailing panel of Sampada, a monthly magazine posted in India by the Mahratta Chamber of Commerce.
 The photo may be sideways or upside down, and pen strokes may be drawn across the text.
@@ -46,32 +47,34 @@ async function scan(request: Request, key: string): Promise<Response> {
     return fail(400, "image");
   if (!(await underLimit())) return fail(429, "busy");
 
-  try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
-      method: "POST",
-      signal: AbortSignal.timeout(25_000),
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ inline_data: { mime_type: "image/jpeg", data: image } }, { text: PROMPT }] }],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: { name: { type: "STRING" }, address: { type: "STRING" }, issue: { type: "STRING" } },
-            required: ["name", "address", "issue"],
+  for (const model of GEMINI_MODELS) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        signal: AbortSignal.timeout(12_000), // two tries must fit inside the page's 30 seconds
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ inline_data: { mime_type: "image/jpeg", data: image } }, { text: PROMPT }] }],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: { name: { type: "STRING" }, address: { type: "STRING" }, issue: { type: "STRING" } },
+              required: ["name", "address", "issue"],
+            },
           },
-        },
-      }),
-    });
-    if (!res.ok) { console.error("gemini", res.status, (await res.text()).slice(0, 300)); return fail(409, "read-failed"); }
-    const body: any = await res.json();
-    const text = body?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text ?? "").join("") ?? "";
-    return Response.json(cleanScan(JSON.parse(text || "{}")));
-  } catch (e) {
-    console.error("gemini", e);
-    return fail(409, "read-failed");
+        }),
+      });
+      if (!res.ok) { console.error("gemini", model, res.status, (await res.text()).slice(0, 300)); continue; }
+      const body: any = await res.json();
+      const text = body?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text ?? "").join("") ?? "";
+      return Response.json(cleanScan(JSON.parse(text || "{}")));
+    } catch (e) {
+      console.error("gemini", model, e);
+    }
   }
+  return fail(502, "reader-down");
 }
 
 export default {

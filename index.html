@@ -247,7 +247,7 @@ async function scan(src, w, h) {
 
   if (status !== 200 || !(d.name || d.address || d.issue)) {
     startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 503 ? 'The scanner server is not set up yet.'
-      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : 'Could not read it. Move closer and avoid glare.', true);
+      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : status === 502 ? 'The reader is not responding. Try again in a moment.' : 'Could not read it. Move closer and avoid glare.', true);
     return;
   }
   $('name').value = d.name; $('address').value = d.address; $('issue').value = d.issue;
