@@ -1,7 +1,8 @@
 """Sampada OCR web app.  Run:  .venv\\Scripts\\uvicorn app:app
 
 A photo of a magazine's mailing panel is read on the server's CPU; Gemini is asked only when that reading is
-missing or unsure of something. Photos are never stored; name, address and issue are stored only on Save.
+missing or unsure of something. Photos are never stored. Name, address and issue of every card read are backed
+up in the database; Save keeps the person's corrections and writes the row to their Google Sheet.
 """
 from __future__ import annotations
 
@@ -58,8 +59,25 @@ def logo():
 
 
 @app.get("/api/check", dependencies=[Depends(signed_in)])
-def check():
-    return {"ok": True}
+def check(sheet: str = ""):
+    return {"ok": True, "counts": store.summary(sampada.sheet_id(sheet))}
+
+
+@app.get("/api/records", dependencies=[Depends(signed_in)])
+def listing(sheet: str = ""):
+    return {"counts": store.summary(sampada.sheet_id(sheet)), "rows": store.records(limit=200)}
+
+
+@app.post("/api/sheet", dependencies=[Depends(signed_in)])
+def connect_sheet(body: dict):
+    sheet = sampada.sheet_id(body.get("sheet"))
+    if not sheet:
+        raise HTTPException(400, "sheet-id")
+    status, message = store.sync_sheet(sheet)  # proves it can be written before anything is queued for it
+    if status == "ok":
+        store.adopt(sheet)
+        status, message = store.sync_sheet(sheet)
+    return {"id": sheet, "status": status, "message": message}
 
 
 @app.post("/api/scan", dependencies=[Depends(signed_in)])
@@ -89,17 +107,35 @@ def scan(body: dict):
             source, doubts = "gemini", [k for k, v in fields.items() if not v]
         elif not any(fields.values()):
             raise HTTPException(502, "reader-down")
-    return {**fields, "source": source, "doubts": doubts}
+    # A reading with neither a name nor an address is noise: it is shown, but not kept.
+    record, saved = store.add(**fields, source=source) if fields["name"] or fields["address"] else (None, False)
+    return {**fields, "source": source, "doubts": doubts, "id": record, "saved": saved}
 
 
 @app.post("/api/records", dependencies=[Depends(signed_in)])
 def save(body: dict):
     row = {k: sampada.clean_text(body.get(k), limit)
            for k, limit in (("name", 80), ("address", 300), ("issue", 40))}
-    if not (row["name"] or row["address"]):
+    record = body.get("id")
+    if not (record is None or type(record) is int) or not (row["name"] or row["address"]):
         raise HTTPException(400, "empty")
-    store.save(**row, source="gemini" if body.get("source") == "gemini" else "ocr")
-    return {"saved": True, "sheet": store.sync_sheet()}
+    if record is None:  # nothing was kept at scan time, and the person typed it in
+        record = store.add(**row, source="ocr")[0]
+    sheet = sampada.sheet_id(body.get("sheet"))
+    if not store.save(record, **row, sheet=sheet):
+        raise HTTPException(404, "gone")
+    status, message = store.sync_sheet(sheet)
+    return {"saved": True, "sheet": status, "message": message}
+
+
+@app.delete("/api/records/{record_id}", dependencies=[Depends(signed_in)])
+def delete_record(record_id: int, unsaved: bool = False):
+    """unsaved=true is "Discard": it never removes a card someone saved."""
+    sheet = store.delete(record_id, unsaved)
+    if sheet is None:
+        return {"deleted": False}
+    status, message = store.remove_from_sheet(sheet, record_id) if sheet else ("none", "")
+    return {"deleted": True, "sheet": status, "message": message}
 
 
 @app.get("/api/export", dependencies=[Depends(signed_in)])
@@ -107,13 +143,13 @@ def export():
     book = Workbook()
     sheet = book.active
     sheet.title = "Sampada"
-    sheet.append(store.HEADERS)
+    sheet.append(store.TABLE_HEADERS)
     for row in store.records():
         sheet.append(list(row))
         for cell in sheet[sheet.max_row]:
             if cell.data_type == "f":  # label text must never run as a formula
                 cell.data_type = "s"
-    for column, width in zip("ABCDEF", (8, 30, 70, 20, 10, 18)):
+    for column, width in zip("ABCDEFGH", (8, 30, 70, 20, 10, 18, 8, 10)):
         sheet.column_dimensions[column].width = width
     out = io.BytesIO()
     book.save(out)

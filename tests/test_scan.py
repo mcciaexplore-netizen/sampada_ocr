@@ -95,6 +95,7 @@ def client():
     from fastapi.testclient import TestClient
 
     import app
+    app.store.summary = lambda sheet: {"scanned": 0, "saved": 0, "inSheet": 0}
     return app, TestClient(app.app)
 
 
@@ -105,7 +106,8 @@ PHOTO = {"image": base64.b64encode(b"x" * 2000).decode()}
 def test_access_code_guards_every_api():
     _, c = client()
     for method, path, body in (("get", "/api/check", None), ("post", "/api/scan", PHOTO),
-                               ("post", "/api/records", {"name": "A"}), ("get", "/api/export", None)):
+                               ("post", "/api/records", {"name": "A"}), ("get", "/api/records", None),
+                               ("post", "/api/sheet", {"sheet": "x"}), ("get", "/api/export", None)):
         for headers in ({}, {"X-Access-Code": "wrong"}):
             r = c.request(method, path, json=body, headers=headers)
             assert r.status_code == 401, (path, r.status_code)
@@ -137,14 +139,20 @@ def scan_with(lines, cloud):
     app.store.under_limit = lambda: True
     app.reader.read = lambda data: lines
     app.gemini.read = lambda image, key: asked.append(1) or cloud
+    STORED.clear()
+    app.store.add = lambda **row: STORED.append(row) or (7, False)
     r = c.post("/api/scan", json=PHOTO, headers=CODE)
     return r.status_code, r.json(), len(asked)
+
+
+STORED = []
 
 
 def test_gemini_is_not_asked_about_a_clear_label():
     status, body, asked = scan_with(LABEL + SENDER + FOOTER, None)
     assert (status, asked) == (200, 0)
-    assert body == {**EXPECTED, "source": "ocr", "doubts": []}
+    assert body == {**EXPECTED, "source": "ocr", "doubts": [], "id": 7, "saved": False}
+    assert STORED == [{**EXPECTED, "source": "ocr"}]  # backed up before anyone taps Save
 
 
 def test_gemini_is_asked_when_the_reading_is_doubtful():
@@ -159,29 +167,109 @@ def test_gemini_is_asked_when_the_reading_is_doubtful():
 def test_partial_reading_survives_gemini_being_down():
     status, body, _ = scan_with(LABEL, None)
     assert status == 200 and body["source"] == "ocr" and body["doubts"] == ["issue"]
-    assert scan_with([], None)[0] == 502
+    assert scan_with([], None)[0] == 502 and STORED == []
+    assert scan_with([], {"name": "", "address": "", "issue": ""})[1]["id"] is None and STORED == []
 
 
-def test_save_cleans_and_reports_the_sheet():
+SHEET = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-abc"
+
+
+def test_a_reading_without_name_or_address_is_not_kept():
+    status, body, _ = scan_with(FOOTER, None)  # only the month was read
+    assert status == 200 and body["id"] is None and body["issue"] == "August 2026" and STORED == []
+
+
+def test_saving_a_card_that_was_not_kept_adds_it():
     app, c = client()
-    saved = []
-    app.store.save = lambda **row: saved.append(row)
-    app.store.sync_sheet = lambda: "failed"
-    r = c.post("/api/records", headers=CODE,
-               json={"name": " Test\u202e Sample ", "address": "Pune 411000", "issue": "", "source": "nonsense"})
-    assert r.json() == {"saved": True, "sheet": "failed"}
-    assert saved == [{"name": "Test Sample", "address": "Pune 411000", "issue": "", "source": "ocr"}]
-    assert c.post("/api/records", headers=CODE, json={"issue": "May 2027"}).status_code == 400
+    added, saved = [], []
+    app.store.add = lambda **row: added.append(row) or (9, False)
+    app.store.save = lambda rid, **row: saved.append(rid) or True
+    app.store.sync_sheet = lambda sheet: ("none", "")
+    r = c.post("/api/records", headers=CODE, json={"id": None, "name": "Typed By Hand", "address": "", "issue": ""})
+    assert r.status_code == 200 and saved == [9]
+    assert added == [{"name": "Typed By Hand", "address": "", "issue": "", "source": "ocr"}]
 
 
-def test_excel_never_holds_formulas():
+def test_delete_also_takes_the_row_out_of_its_sheet():
+    app, c = client()
+    removed = []
+    app.store.remove_from_sheet = lambda sheet, rid: removed.append((sheet, rid)) or ("ok", "")
+    app.store.delete = lambda rid, unsaved_only: SHEET
+    r = c.delete("/api/records/5", headers=CODE)
+    assert r.json() == {"deleted": True, "sheet": "ok", "message": ""} and removed == [(SHEET, 5)]
+    removed.clear()
+    app.store.delete = lambda rid, unsaved_only: ""  # never went to a sheet
+    assert c.delete("/api/records/6", headers=CODE).json()["sheet"] == "none" and removed == []
+    app.store.delete = lambda rid, unsaved_only: None
+    assert c.delete("/api/records/7", headers=CODE).json() == {"deleted": False}
+    assert c.delete("/api/records/5").status_code == 401
+
+
+def test_discard_never_removes_a_saved_card():
+    app, c = client()
+    asked = []
+    app.store.delete = lambda rid, unsaved_only: asked.append((rid, unsaved_only))
+    c.delete("/api/records/5?unsaved=true", headers=CODE)
+    c.delete("/api/records/5", headers=CODE)
+    assert asked == [(5, True), (5, False)]
+
+
+def test_sheet_link_or_id():
+    assert sampada.sheet_id(f"https://docs.google.com/spreadsheets/d/{SHEET}/edit?gid=0#gid=0") == SHEET
+    assert sampada.sheet_id(f"  {SHEET} ") == SHEET
+    for bad in ("", None, "hello", "https://example.com/d/abc", "a b c d e f g h i j k l m n"):
+        assert sampada.sheet_id(bad) == "", bad
+
+
+def test_save_updates_the_scanned_record_and_sends_it_to_that_sheet():
+    app, c = client()
+    saved, sent = [], []
+    app.store.save = lambda rid, **row: saved.append((rid, row)) or rid == 7
+    app.store.sync_sheet = lambda sheet: sent.append(sheet) or ("failed", "Share the sheet")
+    r = c.post("/api/records", headers=CODE, json={"id": 7, "name": " Test\u202e Sample ", "address": "Pune 411000",
+                                                   "issue": "", "sheet": SHEET})
+    assert r.json() == {"saved": True, "sheet": "failed", "message": "Share the sheet"}
+    assert saved == [(7, {"name": "Test Sample", "address": "Pune 411000", "issue": "", "sheet": SHEET})]
+    assert sent == [SHEET]
+    assert c.post("/api/records", headers=CODE, json={"id": 7, "issue": "May 2027"}).status_code == 400
+    assert c.post("/api/records", headers=CODE, json={"id": 8, "name": "Gone"}).status_code == 404
+    assert c.post("/api/records", headers=CODE, json={"id": "7", "name": "Text id"}).status_code == 400
+
+
+def test_connecting_a_sheet_checks_access_then_sends_what_no_sheet_has():
+    app, c = client()
+    log = []
+    app.store.adopt = lambda sheet: log.append("adopt")
+    app.store.sync_sheet = lambda sheet: log.append("send") or ("ok", "")
+    r = c.post("/api/sheet", headers=CODE, json={"sheet": f"https://docs.google.com/spreadsheets/d/{SHEET}/edit"})
+    assert r.json() == {"id": SHEET, "status": "ok", "message": ""} and log == ["send", "adopt", "send"]
+    log.clear()
+    app.store.sync_sheet = lambda sheet: log.append("send") or ("failed", "Share the sheet")
+    assert c.post("/api/sheet", headers=CODE, json={"sheet": SHEET}).json()["status"] == "failed"
+    assert log == ["send"]  # nothing is handed to a sheet that cannot be written
+    assert c.post("/api/sheet", headers=CODE, json={"sheet": "nonsense"}).status_code == 400
+
+
+def test_tracker_and_table():
+    app, c = client()
+    counts = {"scanned": 3, "saved": 2, "inSheet": 1}
+    app.store.summary = lambda sheet: counts
+    app.store.records = lambda limit=None: [(2, "B", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "Yes", "")]
+    assert c.get("/api/check", headers=CODE).json() == {"ok": True, "counts": counts}
+    assert c.get("/api/records", headers=CODE).json() == {
+        "counts": counts, "rows": [[2, "B", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "Yes", ""]]}
+
+
+def test_excel_holds_every_scan_and_never_a_formula():
     from openpyxl import load_workbook
 
     app, c = client()
-    app.store.records = lambda: [(1, "=HYPERLINK(\"http://x\")", "Pune", "May 2027", "ocr", "2026-12-28 10:00")]
+    app.store.records = lambda limit=None: [
+        (1, "=HYPERLINK(\"http://x\")", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "", "")]
     r = c.get("/api/export", headers=CODE)
     sheet = load_workbook(io.BytesIO(r.content)).active
-    assert [x.value for x in sheet[1]] == ["ID", "Name", "Address", "Sampada issue", "Read by", "Saved (IST)"]
+    assert [x.value for x in sheet[1]] == ["ID", "Name", "Address", "Sampada issue", "Read by", "Scanned (IST)",
+                                           "Saved", "In sheet"]
     assert sheet["B2"].data_type == "s" and sheet["B2"].value.startswith("=")
 
 

@@ -21,6 +21,13 @@ def clean_text(value, limit: int) -> str:
     return " ".join(_HIDDEN.sub(" ", str(value or "")).split())[:limit]
 
 
+def sheet_id(value) -> str:
+    """A Google Sheet's ID from its link or the ID itself, or ""."""
+    text = str(value or "").strip()
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]{20,})", text) or re.fullmatch(r"([A-Za-z0-9_-]{20,})", text)
+    return m[1] if m else ""
+
+
 def clean_issue(value) -> str:
     """"SAMPADA | AUGUST 2026" -> "August 2026" (also "June-July 2026"), or "" without a month and year."""
     m = _ISSUE.search(str(value or ""))
