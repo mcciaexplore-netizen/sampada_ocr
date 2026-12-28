@@ -113,6 +113,7 @@ tbody tr:last-child td{border-bottom:0}
 /* phone or tablet held sideways: controls on the right edge, photo beside the fields */
 @media (orientation:landscape){
   .dock{inset:0 0 0 auto;width:calc(124px + env(safe-area-inset-right));grid-template-columns:auto;grid-template-rows:1fr auto 1fr;padding:12px env(safe-area-inset-right) 12px 0}
+  .top{right:calc(124px + env(safe-area-inset-right));padding-right:16px} /* or the controls cover the Records button */
   .shutter{grid-column:1;grid-row:2}
   .upload{grid-column:1;grid-row:3}
   .auto,.cancel{grid-column:1;grid-row:1}
