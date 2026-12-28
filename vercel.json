@@ -1,33 +1,19 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "buildCommand": "npm run db:migrate && rm -rf public && mkdir public && cp index.html logo.png public/",
-  "outputDirectory": "public",
-  "cleanUrls": true,
+  "framework": "fastapi",
+  "regions": ["sin1"],
+  "functions": {
+    "app.py": { "maxDuration": 60, "excludeFiles": "{tests/**,.venv/**,node_modules/**}" }
+  },
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        {
-          "key": "X-Robots-Tag",
-          "value": "noindex, nofollow"
-        },
-        {
-          "key": "X-Frame-Options",
-          "value": "DENY"
-        },
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "no-referrer"
-        }
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
       ]
     }
-  ],
-  "regions": [
-    "sin1"
   ]
 }

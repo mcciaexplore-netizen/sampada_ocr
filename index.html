@@ -22,8 +22,13 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;user-
 button:disabled{cursor:default}
 :focus-visible{outline:3px solid #4aa3e8;outline-offset:2px}
 .screen{position:fixed;inset:0}
-.brand{display:flex;align-items:center;gap:10px;margin:0;font-size:1.05rem;font-weight:700}
+.brand{display:flex;align-items:center;gap:10px;margin:0;font-size:1.05rem;font-weight:700;white-space:nowrap}
 .brand img{height:22px;box-sizing:content-box;padding:6px 9px;border-radius:9px;background:#fff}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.excel{min-height:44px;padding:0 16px;border:1px solid rgba(255,255,255,.45);border-radius:12px;background:rgba(0,19,31,.6);color:#fff;font-weight:700}
+dialog{width:min(340px,calc(100% - 32px));padding:20px;border:0;border-radius:16px;background:var(--paper);color:var(--ink)}
+dialog::backdrop{background:rgba(0,19,31,.82)}
+dialog form{display:flex;flex-direction:column;gap:14px}
 
 /* ---------- camera ---------- */
 .cam{overflow:hidden;color:#fff}
@@ -104,7 +109,8 @@ textarea{resize:vertical;min-height:6.2em;field-sizing:content}
 <main class="screen cam" id="cam">
   <video id="video" playsinline muted></video>
   <img id="frozen" alt="" hidden>
-  <div class="top"><h1 class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</h1></div>
+  <div class="top"><h1 class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</h1>
+    <button type="button" class="excel" id="excel" aria-label="Download Excel">Excel</button></div>
   <div class="frame" id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <p class="hint" id="hint" role="status"></p>
   <div class="reading" id="reading" role="status" hidden>Reading the label…</div>
@@ -134,19 +140,30 @@ textarea{resize:vertical;min-height:6.2em;field-sizing:content}
   </div>
   <footer>
     <button type="button" class="btn" id="copy">Copy</button>
-    <button type="button" class="btn main" id="next">Scan next</button>
+    <button type="button" class="btn" id="next">Skip</button>
+    <button type="button" class="btn main" id="save">Save</button>
   </footer>
 </section>
 <input type="file" id="file" accept="image/*" capture="environment" hidden>
+
+<dialog id="gate" aria-labelledby="gateTitle">
+  <form method="dialog">
+    <label id="gateTitle">Access code<input id="code" type="password" autocomplete="current-password" required></label>
+    <p class="msg" id="gateMsg" role="status"></p>
+    <button class="btn main">Open</button>
+  </form>
+</dialog>
 
 <script>
 const $ = id => document.getElementById(id);
 // Auto scan: the camera picture is checked every TICK ms. It is taken once it has stayed the same for HOLD ms.
 // STILL and MOVED are average brightness changes (0-255) on a small copy of the picture; DETAIL stops a bare table being scanned.
 const SIZE = 96, TICK = 120, WARMUP = 1200, HOLD = 900, STILL = 6, MOVED = 12, DETAIL = 18;
-const AUTO_KEY = 'sampadaOcr.auto';
+const AUTO_KEY = 'sampadaOcr.auto', CODE_KEY = 'sampadaOcr.code';
 let auto = true, mode = 'camera', stream = null, camJob = 0, scanJob = 0;
 let note = '', needMove = false, prev = null, anchor = null, since = 0, started = 0;
+let code = '', readBy = 'ocr';
+try { code = localStorage.getItem(CODE_KEY) || ''; } catch (e) {}
 try { auto = localStorage.getItem(AUTO_KEY) !== 'off'; } catch (e) {}
 
 const probe = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d', { willReadFrequently: true });
@@ -160,8 +177,28 @@ function sample() {
 const change = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
 const detail = g => { let s = 0, q = 0; for (const v of g) { s += v; q += v * v; } return Math.sqrt(q / g.length - (s / g.length) ** 2); };
 
+/** fetch with the access code; a refused code opens the sign-in box. */
+async function api(path, body, timeout = 60000) {
+  const headers = { 'X-Access-Code': encodeURIComponent(code) };
+  if (body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(timeout) });
+  if (r.status === 401 && !$('gate').open) {
+    $('gateMsg').textContent = code ? 'That code was not accepted.' : '';
+    $('gate').showModal();
+  }
+  return r;
+}
+
+$('gate').addEventListener('cancel', e => e.preventDefault());
+$('gate').addEventListener('close', () => {
+  code = $('code').value.trim(); $('code').value = '';
+  try { localStorage.setItem(CODE_KEY, code); } catch (e) {}
+  api('/api/check').catch(() => {});
+});
+
 function watch() {
-  if (mode !== 'camera') return;
+  if (mode !== 'camera' || $('gate').open) return;
   if (!stream || !$('video').videoWidth) return progress(0);
   const now = performance.now(), cur = sample();
   if (prev && change(cur, prev) > MOVED) needMove = false;
@@ -239,20 +276,22 @@ async function scan(src, w, h) {
 
   let status = 0, d = {};
   try {
-    const r = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: url.slice(url.indexOf(',') + 1) }), signal: AbortSignal.timeout(30000) });
+    const r = await api('/api/scan', { image: url.slice(url.indexOf(',') + 1) });
     status = r.status; d = await r.json();
   } catch (e) {}
   if (job !== scanJob) return;   // cancelled meanwhile
 
   if (status !== 200 || !(d.name || d.address || d.issue)) {
-    startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 503 ? 'The scanner server is not set up yet.'
-      : status === 429 ? 'The reader is busy. Wait a minute and scan again.' : status === 502 ? 'The reader is not responding. Try again in a moment.' : 'Could not read it. Move closer and avoid glare.', true);
+    startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 401 ? 'Enter the access code, then scan again.'
+      : status === 503 ? 'The scanner server is not set up yet.' : status === 429 ? 'The reader is busy. Wait a minute and scan again.'
+      : status === 502 ? 'The reader is not responding. Try again in a moment.' : 'Could not read it. Move closer and avoid glare.', true);
     return;
   }
   $('name').value = d.name; $('address').value = d.address; $('issue').value = d.issue;
-  const missing = [['name', d.name], ['address', d.address], ['month', d.issue]].filter(x => !x[1]).map(x => x[0]);
-  say(missing.length ? 'Not found: ' + missing.join(', ') + '. Type it in or scan again.' : 'Check the details.', !missing.length);
+  readBy = d.source;
+  const by = readBy === 'gemini' ? ' Read with Gemini.' : '';
+  const doubts = d.doubts.map(f => f === 'issue' ? 'month' : f);
+  say((doubts.length ? 'Please check: ' + doubts.join(', ') + '.' : 'Check the details, then save.') + by, !doubts.length);
   setMode('result');
 }
 
@@ -275,6 +314,27 @@ $('auto').onclick = () => {
 };
 $('cancel').onclick = () => startCamera('', true);
 $('next').onclick = () => startCamera();
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  let status = 0, d = {};
+  try {
+    const r = await api('/api/records', { name: $('name').value, address: $('address').value, issue: $('issue').value, source: readBy });
+    status = r.status; d = await r.json();
+  } catch (e) {}
+  $('save').disabled = false;
+  if (status !== 200) return say(status === 400 ? 'Type a name or an address first.' : 'Not saved. Check the internet and tap Save again.', false);
+  // wait: the same magazine is still in view and must not be scanned again
+  startCamera(d.sheet === 'failed' ? 'Saved. The Google Sheet was not reached; it gets this with the next save.' : 'Saved. Point at the next one.', true);
+};
+$('excel').onclick = async () => {
+  try {
+    const r = await api('/api/export');
+    if (!r.ok) throw new Error(r.status);
+    const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: 'sampada.xlsx' });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch (e) { note = 'Could not download the Excel file. Try again.'; progress(0); }
+};
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText([$('name').value, $('address').value, $('issue').value].join('\n'));
@@ -289,6 +349,7 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(watch, TICK);
 startCamera();
+api('/api/check').catch(() => {});   // asks for the code now, and wakes the server before the first scan
 </script>
 </body>
 </html>

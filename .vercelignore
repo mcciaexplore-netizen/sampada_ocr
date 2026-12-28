@@ -1,0 +1,8 @@
+# Never upload secrets.
+.env
+.env.*
+.venv/
+node_modules/
+tests/
+apps-script/
+__pycache__/
