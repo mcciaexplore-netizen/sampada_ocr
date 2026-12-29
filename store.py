@@ -42,57 +42,66 @@ def under_limit() -> bool:
     return allowed
 
 
-def add(name: str, address: str, issue: str, source: str) -> tuple[int, bool]:
-    """Back up a card once: the same card read again (spacing and punctuation aside) is the same record.
+def add(owner: str, name: str, address: str, issue: str, source: str) -> tuple[int, bool]:
+    """Back up a card once per person: the same card read again (spacing and punctuation aside) is the same record.
     Returns (id, was it already saved)."""
     same = "lower(regexp_replace({}, '[[:space:][:punct:]]', '', 'g'))"
     with connect() as c:
-        found = c.execute(f"SELECT id, saved_at IS NOT NULL FROM sampada_records WHERE {same.format('name')} = "
-                          f"{same.format('%s::text')} AND {same.format('address')} = {same.format('%s::text')} "
-                          "AND issue = %s ORDER BY id LIMIT 1", (name, address, issue)).fetchone()
+        found = c.execute(f"SELECT id, saved_at IS NOT NULL FROM sampada_records WHERE owner = %s AND "
+                          f"{same.format('name')} = {same.format('%s::text')} AND "
+                          f"{same.format('address')} = {same.format('%s::text')} AND issue = %s ORDER BY id LIMIT 1",
+                          (owner, name, address, issue)).fetchone()
         if found:
             return found[0], found[1]
-        return c.execute("INSERT INTO sampada_records (name, address, issue, source) VALUES (%s, %s, %s, %s) RETURNING id",
-                         (name, address, issue, source)).fetchone()[0], False
+        return c.execute("INSERT INTO sampada_records (owner, name, address, issue, source) VALUES (%s, %s, %s, %s, %s) "
+                         "RETURNING id", (owner, name, address, issue, source)).fetchone()[0], False
 
 
-def delete(record_id: int, unsaved_only: bool) -> str | None:
-    """Remove a card. Returns the sheet it may be in ("" for none), or None if nothing was removed."""
+def delete(owner: str, record_id: int, unsaved_only: bool) -> str | None:
+    """Remove this person's card. Returns the sheet it may be in ("" for none), or None if nothing was removed.
+    A row that may be in a sheet is queued, so it is taken out even if Google does not answer now."""
     with connect() as c:
-        row = c.execute("DELETE FROM sampada_records WHERE id = %s AND (NOT %s OR saved_at IS NULL) RETURNING sheet_id",
-                        (record_id, unsaved_only)).fetchone()
+        row = c.execute("DELETE FROM sampada_records WHERE id = %s AND owner = %s AND (NOT %s OR saved_at IS NULL) "
+                        "RETURNING sheet_id", (record_id, owner, unsaved_only)).fetchone()
+        if row and row[0]:
+            c.execute("INSERT INTO sampada_removals (sheet_id, record_id, owner) VALUES (%s, %s, %s)",
+                      (row[0], record_id, owner))
     return None if row is None else row[0]
 
 
-def save(record_id: int, name: str, address: str, issue: str, sheet: str) -> bool:
-    """The person checked it: keep their corrections and queue it for their sheet. False if there is no such card."""
+def save(owner: str, record_id: int, name: str, address: str, issue: str, sheet: str) -> str | None:
+    """The person checked it: keep their corrections and queue it for its sheet. A record stays with the first
+    sheet it was given. Returns that sheet ("" for none), or None if this person has no such card."""
     with connect() as c:
-        return c.execute("UPDATE sampada_records SET name = %s, address = %s, issue = %s, sheet_id = %s, "
-                         "saved_at = now(), synced_at = NULL WHERE id = %s",
-                         (name, address, issue, sheet, record_id)).rowcount == 1
+        row = c.execute("UPDATE sampada_records SET name = %s, address = %s, issue = %s, "
+                        "sheet_id = CASE WHEN sheet_id = '' THEN %s ELSE sheet_id END, saved_at = now(), "
+                        "synced_at = NULL WHERE id = %s AND owner = %s RETURNING sheet_id",
+                        (name, address, issue, sheet, record_id, owner)).fetchone()
+    return None if row is None else row[0]
 
 
-def adopt(sheet: str) -> None:
-    """Cards saved while no sheet was connected go to the first sheet that is."""
+def adopt(owner: str, sheet: str) -> None:
+    """The cards this person saved with no sheet connected go to the one now connected."""
     with connect() as c:
-        c.execute("UPDATE sampada_records SET sheet_id = %s WHERE saved_at IS NOT NULL AND sheet_id = ''", (sheet,))
+        c.execute("UPDATE sampada_records SET sheet_id = %s WHERE owner = %s AND saved_at IS NOT NULL AND sheet_id = ''",
+                  (sheet, owner))
 
 
-def summary(sheet: str) -> dict:
-    """Cards scanned, saved, and written to this sheet (to any sheet, if none is connected)."""
+def summary(owner: str, sheet: str) -> dict:
+    """This person's cards: scanned, saved, and written to this sheet (to any sheet, if none is connected)."""
     with connect() as c:
         scanned, saved, written = c.execute(
             "SELECT count(*), count(saved_at), count(*) FILTER (WHERE synced_at IS NOT NULL AND (%s = '' OR sheet_id = %s)) "
-            "FROM sampada_records", (sheet, sheet)).fetchone()
+            "FROM sampada_records WHERE owner = %s", (sheet, sheet, owner)).fetchone()
     return {"scanned": scanned, "saved": saved, "inSheet": written}
 
 
-def records(limit: int | None = None) -> list[tuple]:
-    """Every card, newest first, in the order of TABLE_HEADERS."""
+def records(owner: str, limit: int | None = None) -> list[tuple]:
+    """This person's cards, newest first, in the order of TABLE_HEADERS."""
     with connect() as c:
         return c.execute(f"SELECT {_COLUMNS}, CASE WHEN saved_at IS NULL THEN '' ELSE 'Yes' END, "
                          "CASE WHEN synced_at IS NULL THEN '' ELSE 'Yes' END "
-                         "FROM sampada_records ORDER BY id DESC LIMIT %s", (limit,)).fetchall()
+                         "FROM sampada_records WHERE owner = %s ORDER BY id DESC LIMIT %s", (owner, limit)).fetchall()
 
 
 def _post(sheet: str, **body) -> tuple[str, str, dict]:
@@ -101,37 +110,58 @@ def _post(sheet: str, **body) -> tuple[str, str, dict]:
     try:
         req = urllib.request.Request(os.environ["APPS_SCRIPT_URL"], data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=45) as r:
             reply = json.load(r)
         status, message = reply.get("status"), str(reply.get("message", ""))[:300]
     except Exception as e:
         logging.error("sheet %s", e)
         return "failed", "Google did not answer.", {}
+    if status == "ok" and reply.get("version") != 2:  # an older copy does not protect other "Sampada" tabs
+        return "failed", "The Apps Script is an old copy. Paste the new one and deploy it as a New version.", reply
     return ("ok" if status == "ok" else "failed"), message, reply
 
 
 def sync_sheet(sheet: str) -> tuple[str, str]:
-    """Write this sheet's unwritten rows. Status: "ok", "none" (no sheet given), "off" (server has no sheet link)
-    or "failed" (rows are kept for next time); the text says why. With nothing to write it still checks access."""
+    """Write this sheet's unwritten rows and take out its deleted ones. Status: "ok", "none" (no sheet given),
+    "off" (server has no sheet link) or "failed" (kept for next time); the text says why. With nothing to send it
+    still checks access."""
     if not os.getenv("APPS_SCRIPT_URL"):
         return "off", ""
     if not sheet:
         return "none", ""
-    with connect() as c:
-        rows = c.execute(f"SELECT {_COLUMNS} FROM sampada_records WHERE saved_at IS NOT NULL AND synced_at IS NULL "
-                         "AND sheet_id = %s ORDER BY id LIMIT 200", (sheet,)).fetchall()
-    status, message, _ = _post(sheet, rows=rows)
-    if status == "ok":
+    while True:
+        with connect() as c:  # owner <> '': records from before sign-in are left as they are
+            rows = c.execute(f"SELECT {_COLUMNS}, saved_at, owner FROM sampada_records WHERE saved_at IS NOT NULL "
+                             "AND synced_at IS NULL AND sheet_id = %s AND owner <> '' ORDER BY id LIMIT 200",
+                             (sheet,)).fetchall()
+            gone = [r[0] for r in c.execute("SELECT record_id FROM sampada_removals WHERE sheet_id = %s", (sheet,))]
+        status, message, _ = _post(sheet, rows=[r[:-2] for r in rows], remove=gone)
+        if status != "ok":
+            return status, message
+        deleted_meanwhile = False
         with connect() as c:
-            c.execute("UPDATE sampada_records SET synced_at = now() WHERE id = ANY(%s)", ([r[0] for r in rows],))
-    return status, message
+            c.execute("DELETE FROM sampada_removals WHERE sheet_id = %s AND record_id = ANY(%s)", (sheet, gone))
+            for *row, saved_at, owner in rows:
+                # a card saved again while this was on its way stays unsent
+                if c.execute("UPDATE sampada_records SET synced_at = now() WHERE id = %s AND saved_at = %s",
+                             (row[0], saved_at)).rowcount:
+                    continue
+                # and one deleted while on its way has just been written back, so it is queued again
+                deleted_meanwhile |= c.execute(
+                    "INSERT INTO sampada_removals (sheet_id, record_id, owner) SELECT %s, %s, %s "
+                    "WHERE NOT EXISTS (SELECT 1 FROM sampada_records WHERE id = %s)",
+                    (sheet, row[0], owner, row[0])).rowcount == 1
+        if not deleted_meanwhile and len(rows) < 200:
+            return status, message
 
 
-def remove_from_sheet(sheet: str, record_id: int) -> tuple[str, str]:
-    """Take a deleted card's row out of its sheet."""
+def sync_mine(owner: str) -> tuple[str, str]:
+    """Retry everything of this person's that is waiting for a sheet. "none" if nothing was waiting."""
     if not os.getenv("APPS_SCRIPT_URL"):
         return "off", ""
-    status, message, reply = _post(sheet, rows=[], remove=[record_id])
-    if status == "ok" and "removed" not in reply:  # an older copy of the script ignores "remove"
-        return "failed", "The Apps Script is an old copy. Paste the new one and deploy it."
-    return status, message
+    with connect() as c:
+        sheets = [r[0] for r in c.execute(
+            "SELECT sheet_id FROM sampada_records WHERE owner = %s AND saved_at IS NOT NULL AND synced_at IS NULL "
+            "AND sheet_id <> '' UNION SELECT sheet_id FROM sampada_removals WHERE owner = %s", (owner, owner))]
+    results = [sync_sheet(s) for s in sheets]  # one refusing sheet does not hold up the others
+    return next((r for r in results if r[0] != "ok"), ("ok" if sheets else "none", ""))

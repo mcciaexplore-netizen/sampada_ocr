@@ -2,7 +2,8 @@
 
 A photo of a magazine's mailing panel is read on the server's CPU; Gemini is asked only when that reading is
 missing or unsure of something. Photos are never stored. Name, address and issue of every card read are backed
-up in the database; Save keeps the person's corrections and writes the row to their Google Sheet.
+up in the database under the name of the person signed in, who alone sees them; Save keeps their corrections and
+writes the row to their Google Sheet.
 """
 from __future__ import annotations
 
@@ -11,8 +12,9 @@ import hmac
 import io
 import logging
 import os
+import time
+import unicodedata
 from pathlib import Path
-from urllib.parse import unquote
 
 ROOT = Path(__file__).parent
 if (ROOT / ".env").exists():  # local runs; on Vercel the settings are project environment variables
@@ -21,7 +23,7 @@ if (ROOT / ".env").exists():  # local runs; on Vercel the settings are project e
             _k, _v = _line.split("=", 1)
             os.environ.setdefault(_k.strip(), _v.strip().strip('"'))
 
-from fastapi import Depends, FastAPI, Header, HTTPException  # noqa: E402
+from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 
@@ -31,6 +33,8 @@ import sampada  # noqa: E402
 import store  # noqa: E402
 
 IMAGE_MAX_BYTES = 1_500_000
+COOKIE = "sampada_session"
+SESSION_DAYS = 7
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -39,14 +43,64 @@ def error(_, e: HTTPException):
     return JSONResponse({"error": e.detail}, e.status_code)
 
 
-def signed_in(x_access_code: str = Header("")):
-    """Saved records are people's names and home addresses: without a configured code nothing opens."""
-    code = os.getenv("ACCESS_CODE", "")
-    if not code or not os.getenv("DATABASE_URL"):
-        raise HTTPException(503, "not-configured")
-    if not hmac.compare_digest(unquote(x_access_code).encode(), code.encode()):
-        raise HTTPException(401, "code")
+# ---------------------------------------------------------------- sign-in: a name and the shared access code
 
+def configured() -> None:
+    """Saved records are people's names and home addresses: nothing opens until it is properly set up."""
+    if (len(os.getenv("ACCESS_CODE", "").strip()) < 12 or len(os.getenv("SESSION_SECRET", "")) < 16
+            or not os.getenv("DATABASE_URL")):
+        raise HTTPException(503, "not-configured")
+
+
+def _signature(text: str) -> str:
+    # the access code is part of the key, so changing it signs everyone out
+    key = os.environ["SESSION_SECRET"] + "\n" + os.environ["ACCESS_CODE"].strip()
+    return hmac.new(key.encode(), text.encode(), "sha256").hexdigest()
+
+
+def _person(name: str) -> dict:
+    """The same name, ignoring case and extra spaces, is the same workspace on every device."""
+    return {"name": name, "owner": unicodedata.normalize("NFKC", name).casefold()}
+
+
+def current_user(request: Request) -> dict:
+    configured()
+    text, _, signature = request.cookies.get(COOKIE, "").rpartition(".")
+    if not text or not hmac.compare_digest(signature.encode(), _signature(text).encode()):
+        raise HTTPException(401, "sign-in")
+    expires, _, name = text.partition(".")
+    if time.time() > int(expires):
+        raise HTTPException(401, "sign-in")
+    return _person(base64.urlsafe_b64decode(name + "=" * (-len(name) % 4)).decode())
+
+
+@app.post("/api/login")
+def login(body: dict, request: Request, response: Response):
+    configured()
+    if not hmac.compare_digest(str(body.get("code") or "").strip().encode(), os.environ["ACCESS_CODE"].strip().encode()):
+        time.sleep(1)  # the length of the code is what stops guessing; this only slows it
+        raise HTTPException(401, "code")
+    name = sampada.clean_text(body.get("name"), 60)
+    if not name:
+        raise HTTPException(400, "name")
+    text = f"{int(time.time()) + SESSION_DAYS * 86400}.{base64.urlsafe_b64encode(name.encode()).decode().rstrip('=')}"
+    response.set_cookie(COOKIE, f"{text}.{_signature(text)}", max_age=SESSION_DAYS * 86400, httponly=True,
+                        samesite="lax", secure=request.url.hostname not in ("localhost", "127.0.0.1"))
+    return _person(name)
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(user: dict = Depends(current_user)):
+    return user
+
+
+# ---------------------------------------------------------------- the app
 
 @app.get("/")
 def home():
@@ -58,30 +112,38 @@ def logo():
     return FileResponse(ROOT / "logo.png")
 
 
-@app.get("/api/check", dependencies=[Depends(signed_in)])
-def check(sheet: str = ""):
-    return {"ok": True, "counts": store.summary(sampada.sheet_id(sheet))}
+@app.get("/api/check")
+def check(sheet: str = "", user: dict = Depends(current_user)):
+    return {"ok": True, "counts": store.summary(user["owner"], sampada.sheet_id(sheet))}
 
 
-@app.get("/api/records", dependencies=[Depends(signed_in)])
-def listing(sheet: str = ""):
-    return {"counts": store.summary(sampada.sheet_id(sheet)), "rows": store.records(limit=200)}
+@app.get("/api/records")
+def listing(sheet: str = "", user: dict = Depends(current_user)):
+    return {"counts": store.summary(user["owner"], sampada.sheet_id(sheet)),
+            "rows": store.records(user["owner"], limit=200)}
 
 
-@app.post("/api/sheet", dependencies=[Depends(signed_in)])
-def connect_sheet(body: dict):
+@app.post("/api/sheet")
+def connect_sheet(body: dict, user: dict = Depends(current_user)):
     sheet = sampada.sheet_id(body.get("sheet"))
     if not sheet:
         raise HTTPException(400, "sheet-id")
     status, message = store.sync_sheet(sheet)  # proves it can be written before anything is queued for it
-    if status == "ok":
-        store.adopt(sheet)
+    connected = status == "ok"
+    if connected:
+        store.adopt(user["owner"], sheet)
         status, message = store.sync_sheet(sheet)
-    return {"id": sheet, "status": status, "message": message}
+    return {"id": sheet, "connected": connected, "status": status, "message": message}
 
 
-@app.post("/api/scan", dependencies=[Depends(signed_in)])
-def scan(body: dict):
+@app.post("/api/sync")
+def sync(user: dict = Depends(current_user)):
+    status, message = store.sync_mine(user["owner"])
+    return {"sheet": status, "message": message}
+
+
+@app.post("/api/scan")
+def scan(body: dict, user: dict = Depends(current_user)):
     image = body.get("image")
     try:
         data = base64.b64decode(image, validate=True)
@@ -108,43 +170,44 @@ def scan(body: dict):
         elif not any(fields.values()):
             raise HTTPException(502, "reader-down")
     # A reading with neither a name nor an address is noise: it is shown, but not kept.
-    record, saved = store.add(**fields, source=source) if fields["name"] or fields["address"] else (None, False)
+    record, saved = (store.add(user["owner"], **fields, source=source) if fields["name"] or fields["address"]
+                     else (None, False))
     return {**fields, "source": source, "doubts": doubts, "id": record, "saved": saved}
 
 
-@app.post("/api/records", dependencies=[Depends(signed_in)])
-def save(body: dict):
+@app.post("/api/records")
+def save(body: dict, user: dict = Depends(current_user)):
     row = {k: sampada.clean_text(body.get(k), limit)
            for k, limit in (("name", 80), ("address", 300), ("issue", 40))}
     record = body.get("id")
     if not (record is None or type(record) is int) or not (row["name"] or row["address"]):
         raise HTTPException(400, "empty")
     if record is None:  # nothing was kept at scan time, and the person typed it in
-        record = store.add(**row, source="ocr")[0]
-    sheet = sampada.sheet_id(body.get("sheet"))
-    if not store.save(record, **row, sheet=sheet):
+        record = store.add(user["owner"], **row, source="ocr")[0]
+    sheet = store.save(user["owner"], record, **row, sheet=sampada.sheet_id(body.get("sheet")))
+    if sheet is None:
         raise HTTPException(404, "gone")
     status, message = store.sync_sheet(sheet)
     return {"saved": True, "sheet": status, "message": message}
 
 
-@app.delete("/api/records/{record_id}", dependencies=[Depends(signed_in)])
-def delete_record(record_id: int, unsaved: bool = False):
+@app.delete("/api/records/{record_id}")
+def delete_record(record_id: int, unsaved: bool = False, user: dict = Depends(current_user)):
     """unsaved=true is "Discard": it never removes a card someone saved."""
-    sheet = store.delete(record_id, unsaved)
+    sheet = store.delete(user["owner"], record_id, unsaved)
     if sheet is None:
         return {"deleted": False}
-    status, message = store.remove_from_sheet(sheet, record_id) if sheet else ("none", "")
+    status, message = store.sync_sheet(sheet) if sheet else ("none", "")
     return {"deleted": True, "sheet": status, "message": message}
 
 
-@app.get("/api/export", dependencies=[Depends(signed_in)])
-def export():
+@app.get("/api/export")
+def export(user: dict = Depends(current_user)):
     book = Workbook()
     sheet = book.active
     sheet.title = "Sampada"
     sheet.append(store.TABLE_HEADERS)
-    for row in store.records():
+    for row in store.records(user["owner"]):
         sheet.append(list(row))
         for cell in sheet[sheet.max_row]:
             if cell.data_type == "f":  # label text must never run as a formula

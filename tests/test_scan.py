@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-os.environ.update(ACCESS_CODE="test-code", DATABASE_URL="postgresql://unused", GEMINI_API_KEY="test")
+os.environ.update(ACCESS_CODE="test-code-123456", SESSION_SECRET="s" * 32, DATABASE_URL="postgresql://unused",
+                  GEMINI_API_KEY="test", APPS_SCRIPT_URL="")
 
 import sampada
 
@@ -91,46 +92,103 @@ def test_commas_are_followed_by_a_space():
 
 # ---------------------------------------------------------------- the web app
 
-def client():
+def client(name="Asha"):
+    """The app, and a browser signed in as `name` (None: not signed in)."""
     from fastapi.testclient import TestClient
 
     import app
-    app.store.summary = lambda sheet: {"scanned": 0, "saved": 0, "inSheet": 0}
-    return app, TestClient(app.app)
+    app.store.summary = lambda owner, sheet: {"scanned": 0, "saved": 0, "inSheet": 0}
+    c = TestClient(app.app, base_url="https://testserver")  # the sign-in cookie only travels over https
+    if name:
+        assert c.post("/api/login", json={"name": name, "code": CODE}).status_code == 200
+    return app, c
 
 
-CODE = {"X-Access-Code": "test-code"}
+CODE = "test-code-123456"
 PHOTO = {"image": base64.b64encode(b"x" * 2000).decode()}
+APIS = (("get", "/api/me", None), ("get", "/api/check", None), ("post", "/api/scan", PHOTO),
+        ("post", "/api/records", {"name": "A"}), ("get", "/api/records", None), ("delete", "/api/records/1", None),
+        ("post", "/api/sheet", {"sheet": "x"}), ("post", "/api/sync", {}), ("get", "/api/export", None))
 
 
-def test_access_code_guards_every_api():
-    _, c = client()
-    for method, path, body in (("get", "/api/check", None), ("post", "/api/scan", PHOTO),
-                               ("post", "/api/records", {"name": "A"}), ("get", "/api/records", None),
-                               ("post", "/api/sheet", {"sheet": "x"}), ("get", "/api/export", None)):
-        for headers in ({}, {"X-Access-Code": "wrong"}):
+def test_sign_in_guards_every_api():
+    _, c = client(None)
+    for method, path, body in APIS:
+        for headers in ({}, {"X-Access-Code": CODE}, {"Cookie": "sampada_session=9999999999.QXNoYQ.forged"}):
             r = c.request(method, path, json=body, headers=headers)
-            assert r.status_code == 401, (path, r.status_code)
-    assert c.get("/api/check", headers=CODE).status_code == 200
+            assert r.status_code == 401, (path, headers, r.status_code)
     assert c.get("/").status_code == 200  # the page itself holds no data
 
 
-def test_access_code_may_hold_spaces_and_symbols():
-    _, c = client()
-    os.environ["ACCESS_CODE"] = "pune @ 2027!"
-    try:  # the page sends it percent-encoded, as a header cannot carry every character
-        assert c.get("/api/check", headers={"X-Access-Code": "pune%20%40%202027!"}).status_code == 200
-    finally:
-        os.environ["ACCESS_CODE"] = "test-code"
-
-
-def test_app_stays_shut_without_an_access_code():
-    _, c = client()
-    os.environ["ACCESS_CODE"] = ""
+def test_sign_in_needs_the_code_and_a_name():
+    app, c = client(None)
+    waited = []
+    sleep, app.time.sleep = app.time.sleep, waited.append
     try:
-        assert c.get("/api/export", headers=CODE).status_code == 503
+        for code in ("", "wrong", CODE + "x"):
+            r = c.post("/api/login", json={"name": "Asha", "code": code})
+            assert r.status_code == 401 and not r.cookies, code
+        assert waited == [1, 1, 1]  # guessing is slowed
     finally:
-        os.environ["ACCESS_CODE"] = "test-code"
+        app.time.sleep = sleep
+    assert c.post("/api/login", json={"name": "   ", "code": CODE}).status_code == 400
+    r = c.post("/api/login", json={"name": "  Asha   KULKARNI ", "code": f" {CODE} "})
+    assert r.json() == {"name": "Asha KULKARNI", "owner": "asha kulkarni"}
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie and CODE not in cookie
+    assert c.get("/api/me").json() == {"name": "Asha KULKARNI", "owner": "asha kulkarni"}
+    assert c.post("/api/logout").status_code == 200
+    assert c.get("/api/me").status_code == 401
+
+
+def test_a_session_ends_when_it_expires_or_the_code_changes():
+    app, c = client()
+    assert c.get("/api/me").status_code == 200
+    now = app.time.time
+    app.time.time = lambda: now() + 8 * 86400
+    try:
+        assert c.get("/api/me").status_code == 401
+    finally:
+        app.time.time = now
+    os.environ["ACCESS_CODE"] = "another-code-123"
+    try:
+        assert c.get("/api/me").status_code == 401
+    finally:
+        os.environ["ACCESS_CODE"] = CODE
+
+
+def test_app_stays_shut_until_it_is_set_up():
+    _, c = client()
+    for setting, weak in (("ACCESS_CODE", ""), ("ACCESS_CODE", "short-code1"), ("SESSION_SECRET", ""),
+                          ("SESSION_SECRET", "short"), ("DATABASE_URL", "")):
+        good = os.environ[setting]
+        os.environ[setting] = weak
+        try:
+            assert c.get("/api/export").status_code == 503, (setting, weak)
+            assert c.post("/api/login", json={"name": "Asha", "code": weak}).status_code == 503, (setting, weak)
+        finally:
+            os.environ[setting] = good
+
+
+def test_an_old_copy_of_the_sheet_script_is_reported():
+    import json
+    import urllib.request
+
+    import store
+
+    def answer(reply):
+        urllib.request.urlopen = lambda req, timeout: io.BytesIO(json.dumps(reply).encode())
+        return store._post(SHEET, rows=[])[:2]
+
+    real = urllib.request.urlopen
+    os.environ["APPS_SCRIPT_URL"] = "http://stub.invalid"
+    try:
+        assert answer({"status": "ok", "version": 2}) == ("ok", "")
+        assert answer({"status": "ok", "removed": 0})[0] == "failed"  # it would overwrite a foreign "Sampada" tab
+        assert answer({"status": "error", "message": "Wrong secret."}) == ("failed", "Wrong secret.")
+    finally:
+        urllib.request.urlopen = real
+        os.environ["APPS_SCRIPT_URL"] = ""
 
 
 def scan_with(lines, cloud):
@@ -140,8 +198,8 @@ def scan_with(lines, cloud):
     app.reader.read = lambda data: lines
     app.gemini.read = lambda image, key: asked.append(1) or cloud
     STORED.clear()
-    app.store.add = lambda **row: STORED.append(row) or (7, False)
-    r = c.post("/api/scan", json=PHOTO, headers=CODE)
+    app.store.add = lambda owner, **row: STORED.append(row) or (7, False)
+    r = c.post("/api/scan", json=PHOTO)
     return r.status_code, r.json(), len(asked)
 
 
@@ -182,36 +240,35 @@ def test_a_reading_without_name_or_address_is_not_kept():
 def test_saving_a_card_that_was_not_kept_adds_it():
     app, c = client()
     added, saved = [], []
-    app.store.add = lambda **row: added.append(row) or (9, False)
-    app.store.save = lambda rid, **row: saved.append(rid) or True
+    app.store.add = lambda owner, **row: added.append((owner, row)) or (9, False)
+    app.store.save = lambda owner, rid, **row: saved.append(rid) or ""
     app.store.sync_sheet = lambda sheet: ("none", "")
-    r = c.post("/api/records", headers=CODE, json={"id": None, "name": "Typed By Hand", "address": "", "issue": ""})
+    r = c.post("/api/records", json={"id": None, "name": "Typed By Hand", "address": "", "issue": ""})
     assert r.status_code == 200 and saved == [9]
-    assert added == [{"name": "Typed By Hand", "address": "", "issue": "", "source": "ocr"}]
+    assert added == [("asha", {"name": "Typed By Hand", "address": "", "issue": "", "source": "ocr"})]
 
 
 def test_delete_also_takes_the_row_out_of_its_sheet():
     app, c = client()
-    removed = []
-    app.store.remove_from_sheet = lambda sheet, rid: removed.append((sheet, rid)) or ("ok", "")
-    app.store.delete = lambda rid, unsaved_only: SHEET
-    r = c.delete("/api/records/5", headers=CODE)
-    assert r.json() == {"deleted": True, "sheet": "ok", "message": ""} and removed == [(SHEET, 5)]
-    removed.clear()
-    app.store.delete = lambda rid, unsaved_only: ""  # never went to a sheet
-    assert c.delete("/api/records/6", headers=CODE).json()["sheet"] == "none" and removed == []
-    app.store.delete = lambda rid, unsaved_only: None
-    assert c.delete("/api/records/7", headers=CODE).json() == {"deleted": False}
-    assert c.delete("/api/records/5").status_code == 401
+    sent = []
+    app.store.sync_sheet = lambda sheet: sent.append(sheet) or ("ok", "")
+    app.store.delete = lambda owner, rid, unsaved_only: SHEET
+    r = c.delete("/api/records/5")
+    assert r.json() == {"deleted": True, "sheet": "ok", "message": ""} and sent == [SHEET]
+    sent.clear()
+    app.store.delete = lambda owner, rid, unsaved_only: ""  # never went to a sheet
+    assert c.delete("/api/records/6").json()["sheet"] == "none" and sent == []
+    app.store.delete = lambda owner, rid, unsaved_only: None
+    assert c.delete("/api/records/7").json() == {"deleted": False}
 
 
 def test_discard_never_removes_a_saved_card():
     app, c = client()
     asked = []
-    app.store.delete = lambda rid, unsaved_only: asked.append((rid, unsaved_only))
-    c.delete("/api/records/5?unsaved=true", headers=CODE)
-    c.delete("/api/records/5", headers=CODE)
-    assert asked == [(5, True), (5, False)]
+    app.store.delete = lambda owner, rid, unsaved_only: asked.append((owner, rid, unsaved_only))
+    c.delete("/api/records/5?unsaved=true")
+    c.delete("/api/records/5")
+    assert asked == [("asha", 5, True), ("asha", 5, False)]
 
 
 def test_sheet_link_or_id():
@@ -221,42 +278,44 @@ def test_sheet_link_or_id():
         assert sampada.sheet_id(bad) == "", bad
 
 
-def test_save_updates_the_scanned_record_and_sends_it_to_that_sheet():
+def test_save_updates_the_scanned_record_and_sends_it_to_its_sheet():
     app, c = client()
     saved, sent = [], []
-    app.store.save = lambda rid, **row: saved.append((rid, row)) or rid == 7
+    app.store.save = lambda owner, rid, **row: saved.append((owner, rid, row)) or (SHEET if rid == 7 else None)
     app.store.sync_sheet = lambda sheet: sent.append(sheet) or ("failed", "Share the sheet")
-    r = c.post("/api/records", headers=CODE, json={"id": 7, "name": " Test\u202e Sample ", "address": "Pune 411000",
-                                                   "issue": "", "sheet": SHEET})
+    r = c.post("/api/records", json={"id": 7, "name": " Test\u202e Sample ", "address": "Pune 411000",
+                                     "issue": "", "sheet": SHEET})
     assert r.json() == {"saved": True, "sheet": "failed", "message": "Share the sheet"}
-    assert saved == [(7, {"name": "Test Sample", "address": "Pune 411000", "issue": "", "sheet": SHEET})]
+    assert saved == [("asha", 7, {"name": "Test Sample", "address": "Pune 411000", "issue": "", "sheet": SHEET})]
     assert sent == [SHEET]
-    assert c.post("/api/records", headers=CODE, json={"id": 7, "issue": "May 2027"}).status_code == 400
-    assert c.post("/api/records", headers=CODE, json={"id": 8, "name": "Gone"}).status_code == 404
-    assert c.post("/api/records", headers=CODE, json={"id": "7", "name": "Text id"}).status_code == 400
+    assert c.post("/api/records", json={"id": 7, "issue": "May 2027"}).status_code == 400
+    assert c.post("/api/records", json={"id": 8, "name": "Gone"}).status_code == 404
+    assert c.post("/api/records", json={"id": "7", "name": "Text id"}).status_code == 400
 
 
 def test_connecting_a_sheet_checks_access_then_sends_what_no_sheet_has():
     app, c = client()
     log = []
-    app.store.adopt = lambda sheet: log.append("adopt")
+    app.store.adopt = lambda owner, sheet: log.append("adopt " + owner)
     app.store.sync_sheet = lambda sheet: log.append("send") or ("ok", "")
-    r = c.post("/api/sheet", headers=CODE, json={"sheet": f"https://docs.google.com/spreadsheets/d/{SHEET}/edit"})
-    assert r.json() == {"id": SHEET, "status": "ok", "message": ""} and log == ["send", "adopt", "send"]
+    r = c.post("/api/sheet", json={"sheet": f"https://docs.google.com/spreadsheets/d/{SHEET}/edit"})
+    assert r.json() == {"id": SHEET, "connected": True, "status": "ok", "message": ""}
+    assert log == ["send", "adopt asha", "send"]
     log.clear()
     app.store.sync_sheet = lambda sheet: log.append("send") or ("failed", "Share the sheet")
-    assert c.post("/api/sheet", headers=CODE, json={"sheet": SHEET}).json()["status"] == "failed"
+    r = c.post("/api/sheet", json={"sheet": SHEET}).json()
+    assert r["status"] == "failed" and r["connected"] is False
     assert log == ["send"]  # nothing is handed to a sheet that cannot be written
-    assert c.post("/api/sheet", headers=CODE, json={"sheet": "nonsense"}).status_code == 400
+    assert c.post("/api/sheet", json={"sheet": "nonsense"}).status_code == 400
 
 
 def test_tracker_and_table():
     app, c = client()
     counts = {"scanned": 3, "saved": 2, "inSheet": 1}
-    app.store.summary = lambda sheet: counts
-    app.store.records = lambda limit=None: [(2, "B", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "Yes", "")]
-    assert c.get("/api/check", headers=CODE).json() == {"ok": True, "counts": counts}
-    assert c.get("/api/records", headers=CODE).json() == {
+    app.store.summary = lambda owner, sheet: counts
+    app.store.records = lambda owner, limit=None: [(2, "B", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "Yes", "")]
+    assert c.get("/api/check").json() == {"ok": True, "counts": counts}
+    assert c.get("/api/records").json() == {
         "counts": counts, "rows": [[2, "B", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "Yes", ""]]}
 
 
@@ -264,9 +323,9 @@ def test_excel_holds_every_scan_and_never_a_formula():
     from openpyxl import load_workbook
 
     app, c = client()
-    app.store.records = lambda limit=None: [
+    app.store.records = lambda owner, limit=None: [
         (1, "=HYPERLINK(\"http://x\")", "Pune", "May 2027", "ocr", "2026-12-28 10:00", "", "")]
-    r = c.get("/api/export", headers=CODE)
+    r = c.get("/api/export")
     sheet = load_workbook(io.BytesIO(r.content)).active
     assert [x.value for x in sheet[1]] == ["ID", "Name", "Address", "Sampada issue", "Read by", "Scanned (IST)",
                                            "Saved", "In sheet"]

@@ -30,13 +30,21 @@ button:disabled{cursor:default}
 dialog{width:min(340px,calc(100% - 32px));padding:20px;border:0;border-radius:16px;background:var(--paper);color:var(--ink)}
 dialog::backdrop{background:rgba(0,19,31,.82)}
 dialog form{display:flex;flex-direction:column;gap:14px}
+dialog h2{margin:0;font-size:1.15rem}
+dialog .note{margin:-8px 0 0;font-size:.82rem;color:var(--muted)}
+#open{flex:none;width:min-content;min-width:6.4em;line-height:1.2;padding:0 10px}
+@media (min-width:600px){#open{width:auto;padding:0 16px}}
+.top>div{flex:1;min-width:0}
+.top .brand{flex-wrap:wrap}
+.signed{margin:6px 0 0;font-size:.82rem;text-shadow:0 1px 3px #00131f;overflow-wrap:anywhere}
+.signed+.tally{margin-top:0}
 
 /* ---------- camera ---------- */
 .cam{overflow:hidden;color:#fff}
 .cam video,.cam>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .top{position:absolute;inset:0 0 auto;padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 36px calc(16px + env(safe-area-inset-left));
   background:linear-gradient(rgba(0,19,31,.8),transparent)}
-.frame{position:absolute;pointer-events:none;inset:calc(104px + env(safe-area-inset-top)) 20px calc(216px + env(safe-area-inset-bottom))}
+.frame{position:absolute;pointer-events:none;inset:calc(148px + env(safe-area-inset-top)) 20px calc(216px + env(safe-area-inset-bottom))}
 .frame i{position:absolute;width:36px;height:36px;border:0 solid #fff;transition:border-color .2s}
 .frame i:nth-child(1){top:0;left:0;border-width:4px 0 0 4px;border-radius:14px 0 0 0}
 .frame i:nth-child(2){top:0;right:0;border-width:4px 4px 0 0;border-radius:0 14px 0 0}
@@ -90,6 +98,12 @@ textarea{resize:vertical;min-height:6.2em;field-sizing:content}
 
 /* ---------- records ---------- */
 .result .bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bar .brand{min-width:0;white-space:normal;line-height:1.2;font-size:1rem}
+.bar .ghost{flex:0 1 auto;line-height:1.2}
+.me{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.me .btn{flex:none;min-height:44px;min-width:0}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+.page .actions .btn.main{flex:1 1 200px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .page{flex:1;min-height:0;overflow:auto;width:100%;max-width:1000px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
 .page>*{flex:none}
@@ -117,7 +131,7 @@ tbody tr:last-child td{border-bottom:0}
   .shutter{grid-column:1;grid-row:2}
   .upload{grid-column:1;grid-row:3}
   .auto,.cancel{grid-column:1;grid-row:1}
-  .frame{inset:96px calc(148px + env(safe-area-inset-right)) 76px calc(24px + env(safe-area-inset-left))}
+  .frame{inset:116px calc(148px + env(safe-area-inset-right)) 76px calc(24px + env(safe-area-inset-left))}
   .hint{bottom:calc(14px + env(safe-area-inset-bottom));right:calc(140px + env(safe-area-inset-right));max-width:min(46ch,calc(100% - 172px))}
   .reading{right:calc(124px + env(safe-area-inset-right))}
 }
@@ -133,8 +147,8 @@ tbody tr:last-child td{border-bottom:0}
 <main class="screen cam" id="cam">
   <video id="video" playsinline muted></video>
   <img id="frozen" alt="" hidden>
-  <div class="top"><div><h1 class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</h1><p class="tally" id="tally"></p></div>
-    <button type="button" class="ghost" id="open">Records</button></div>
+  <div class="top"><div><h1 class="brand"><img src="logo.png" alt="MCCIA">Sampada OCR</h1><p class="signed" id="signed"></p><p class="tally" id="tally"></p></div>
+    <button type="button" class="ghost" id="open">Sampada returns record</button></div>
   <div class="frame" id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <p class="hint" id="hint" role="status"></p>
   <div class="reading" id="reading" role="status" hidden>Reading the label…</div>
@@ -168,12 +182,13 @@ tbody tr:last-child td{border-bottom:0}
     <button type="button" class="btn main" id="save">Save</button>
   </footer>
 </section>
-<section class="screen result" id="records" aria-label="Records" hidden>
-  <header class="bar"><p class="brand"><img src="logo.png" alt="MCCIA">Records</p>
+<section class="screen result" id="records" aria-label="Sampada returns record" hidden>
+  <header class="bar"><p class="brand"><img src="logo.png" alt="MCCIA">Sampada returns record</p>
     <button type="button" class="ghost" id="back">Back to scanning</button></header>
   <div class="page">
+    <div class="me"><span>Signed in as <strong id="meName"></strong></span><button type="button" class="btn" id="signOut">Sign out</button></div>
     <dl class="tiles">
-      <div><dt>Cards scanned</dt><dd id="nScanned">–</dd></div>
+      <div><dt>Sampada scanned</dt><dd id="nScanned">–</dd></div>
       <div><dt>Saved</dt><dd id="nSaved">–</dd></div>
       <div><dt id="sheetTile">In a sheet</dt><dd id="nSheet">–</dd></div>
     </dl>
@@ -182,7 +197,7 @@ tbody tr:last-child td{border-bottom:0}
       <button class="btn" id="connectButton">Connect</button>
     </form>
     <p class="msg" id="sheetMsg" role="status"></p>
-    <button type="button" class="btn main" id="excel">Download Excel</button>
+    <div class="actions"><button type="button" class="btn main" id="excel">Download Excel</button><button type="button" class="btn" id="sync">Sync to sheet</button></div>
     <p class="msg" id="recordsMsg" role="status"></p>
     <div class="table"><table>
       <thead><tr><th>ID</th><th>Name</th><th>Address</th><th>Issue</th><th>Scanned</th><th>Status</th><th><span class="sr">Delete</span></th></tr></thead>
@@ -193,10 +208,13 @@ tbody tr:last-child td{border-bottom:0}
 <input type="file" id="file" accept="image/*" capture="environment" hidden>
 
 <dialog id="gate" aria-labelledby="gateTitle">
-  <form method="dialog">
-    <label id="gateTitle">Access code<input id="code" type="password" autocomplete="current-password" required></label>
+  <form id="login">
+    <h2 id="gateTitle">Sign in</h2>
+    <label>Your name<input id="who" autocomplete="name" maxlength="60" required></label>
+    <p class="note">Use the same name every time to see your records.</p>
+    <label>Access code<input id="code" type="password" autocomplete="current-password" required></label>
     <p class="msg" id="gateMsg" role="status"></p>
-    <button class="btn main">Open</button>
+    <button class="btn main" id="loginButton">Sign in</button>
   </form>
 </dialog>
 
@@ -205,11 +223,12 @@ const $ = id => document.getElementById(id);
 // Auto scan: the camera picture is checked every TICK ms. It is taken once it has stayed the same for HOLD ms.
 // STILL and MOVED are average brightness changes (0-255) on a small copy of the picture; DETAIL stops a bare table being scanned.
 const SIZE = 96, TICK = 120, WARMUP = 1200, HOLD = 900, STILL = 6, MOVED = 12, DETAIL = 18;
-const AUTO_KEY = 'sampadaOcr.auto', CODE_KEY = 'sampadaOcr.code', SHEET_KEY = 'sampadaOcr.sheet';
+const AUTO_KEY = 'sampadaOcr.auto', SHEET_KEY = 'sampadaOcr.sheet:';   // + the person: each has their own sheet
 let auto = false, mode = 'camera', stream = null, camJob = 0, scanJob = 0;
 let note = '', needMove = false, prev = null, anchor = null, since = 0, started = 0;
-let code = '', recordId = null, sheet = '';
-try { code = localStorage.getItem(CODE_KEY) || ''; sheet = localStorage.getItem(SHEET_KEY) || ''; } catch (e) {}
+let me = null, recordId = null, sheet = '';
+// the earlier version kept the access code here, and one sheet for everyone
+try { localStorage.removeItem('sampadaOcr.code'); localStorage.removeItem('sampadaOcr.sheet'); } catch (e) {}
 try { auto = localStorage.getItem(AUTO_KEY) === 'on'; } catch (e) {}
 
 const probe = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d', { willReadFrequently: true });
@@ -223,30 +242,51 @@ function sample() {
 const change = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
 const detail = g => { let s = 0, q = 0; for (const v of g) { s += v; q += v * v; } return Math.sqrt(q / g.length - (s / g.length) ** 2); };
 
-/** fetch with the access code; a refused code opens the sign-in box. */
+/** fetch with the sign-in cookie; being signed out opens the sign-in box. */
 async function api(path, body, method = body ? 'POST' : 'GET') {
-  const headers = { 'X-Access-Code': encodeURIComponent(code) };
-  if (body) headers['Content-Type'] = 'application/json';
-  const r = await fetch(path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60000) });
-  if (r.status === 401 && !$('gate').open) {
-    $('gateMsg').textContent = code ? 'That code was not accepted.' : '';
+  const r = await fetch(path, { method, headers: body && { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(120000) });   // long enough to send a backlog to a sheet
+  if (r.status === 401 && path !== '/api/login' && !$('gate').open) {
+    $('gateMsg').textContent = '';
     $('gate').showModal();
   }
   return r;
 }
 
+/* ---------- sign-in ---------- */
+function signedIn(user) {
+  if (me && me.owner !== user.owner) return location.reload();   // someone else: nothing of the last person stays on screen
+  me = user;
+  $('signed').textContent = 'Signed in as ' + user.name;
+  $('meName').textContent = user.name;
+  try { sheet = localStorage.getItem(SHEET_KEY + user.owner) || ''; } catch (e) {}
+  if (mode === 'records') showRecords(); else refresh();
+}
 $('gate').addEventListener('cancel', e => e.preventDefault());
-$('gate').addEventListener('close', () => {
-  code = $('code').value.trim(); $('code').value = '';
-  try { localStorage.setItem(CODE_KEY, code); } catch (e) {}
-  if (mode === 'records') loadRecords(); else refresh();
-});
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  $('loginButton').disabled = true; $('gateMsg').textContent = '';
+  let status = 0, d = {};
+  try { const r = await api('/api/login', { name: $('who').value, code: $('code').value }); status = r.status; d = await r.json(); } catch (e) {}
+  $('loginButton').disabled = false;
+  if (status !== 200) {
+    $('gateMsg').textContent = status === 401 ? 'That access code is not right.' : status === 400 ? 'Type your name.'
+      : status === 503 ? 'The scanner server is not set up yet.' : 'Could not sign in. Check the internet.';
+    return;
+  }
+  $('code').value = ''; $('gate').close();
+  signedIn(d);
+};
+$('signOut').onclick = async () => {
+  try { const r = await api('/api/logout', {}); if (r.ok) return location.reload(); } catch (e) {}
+  $('recordsMsg').textContent = 'Could not sign out. Check the internet.';
+};
 
 /* ---------- tracker, records and the Google Sheet ---------- */
 function showCounts(n) {
   $('nScanned').textContent = n.scanned; $('nSaved').textContent = n.saved; $('nSheet').textContent = n.inSheet;
   $('sheetTile').textContent = sheet ? 'In your sheet' : 'In a sheet';
-  $('tally').textContent = n.scanned + ' scanned · ' + n.saved + ' saved · ' + n.inSheet + ' in sheet';
+  $('tally').textContent = n.scanned + '\u00a0Sampada\u00a0scanned · ' + n.saved + '\u00a0saved · ' + n.inSheet + '\u00a0in\u00a0sheet';
 }
 async function refresh() {
   try {
@@ -270,7 +310,7 @@ async function loadRecords() {
       tr.insertCell().append(deleteButton(id));
       return tr;
     }));
-    if (!d.rows.length) $('recordsMsg').textContent = 'No cards scanned yet.';
+    if (!d.rows.length) $('recordsMsg').textContent = 'No Sampada scanned yet.';
     else if (d.counts.scanned > d.rows.length) $('recordsMsg').textContent = 'Showing the latest ' + d.rows.length + '. The Excel file has them all.';
   } catch (e) { $('recordsMsg').textContent = 'Could not load the records. Check the internet.'; }
 }
@@ -292,14 +332,14 @@ function deleteButton(id) {
     try { const r = await api('/api/records/' + id, undefined, 'DELETE'); if (r.ok) d = await r.json(); } catch (e) {}
     if (!d) { b.disabled = false; $('recordsMsg').textContent = 'Not deleted. Check the internet and try again.'; return; }
     await loadRecords();
-    if (d.sheet === 'failed' || d.sheet === 'off') $('recordsMsg').textContent = 'Deleted here, but row ' + id + ' is still in the Google Sheet. ' + (d.message || '');
+    if (d.sheet === 'failed' || d.sheet === 'off') $('recordsMsg').textContent = 'Deleted here, but row ' + id + ' is still in the Google Sheet. ' + (d.message || '') + ' Press Sync to sheet to try again.';
   };
   return b;
 }
 function sheetSays(text, ok) { $('sheetMsg').textContent = text; $('sheetMsg').classList.toggle('ok', ok); }
 function useSheet(id) {
   sheet = id;
-  try { localStorage.setItem(SHEET_KEY, id); } catch (e) {}
+  try { if (me) localStorage.setItem(SHEET_KEY + me.owner, id); } catch (e) {}
 }
 $('connect').onsubmit = async e => {
   e.preventDefault();
@@ -312,17 +352,30 @@ $('connect').onsubmit = async e => {
   if (status === 400) return sheetSays('That is not a Google Sheet link or ID.', false);
   if (status !== 200) return sheetSays('Could not connect. Check the internet and try again.', false);
   if (d.status === 'off') return sheetSays('Google Sheets is not set up on the server yet.', false);
-  if (d.status !== 'ok') return sheetSays(d.message || 'The sheet could not be written.', false);
+  if (!d.connected) return sheetSays(d.message || 'The sheet could not be written.', false);
   useSheet(d.id); $('sheetInput').value = d.id;
-  sheetSays('Connected. Saved cards go to this sheet.', true);
+  if (d.status === 'ok') sheetSays('Connected. Your saved Sampada go to this sheet.', true);
+  else sheetSays('Connected, but sending failed. ' + (d.message || '') + ' Press Sync to sheet to try again.', false);
   loadRecords();
 };
-$('open').onclick = () => {
-  stopCamera(); scanJob++; setMode('records');
+$('sync').onclick = async () => {
+  $('sync').disabled = true; sheetSays('Sending…', true);
+  let d = null;
+  try { const r = await api('/api/sync', {}); if (r.ok) d = await r.json(); } catch (e) {}
+  $('sync').disabled = false;
+  if (!d) return sheetSays('Could not sync. Check the internet and try again.', false);
+  if (d.sheet === 'off') return sheetSays('Google Sheets is not set up on the server yet.', false);
+  if (d.sheet === 'failed') return sheetSays(d.message || 'The sheet could not be written.', false);
+  sheetSays(d.sheet === 'ok' ? 'Sent. Your sheet is up to date.'
+    : sheet ? 'Nothing was waiting to be sent.' : 'Nothing was waiting. Connect your sheet to send your saved Sampada.', true);
+  loadRecords();
+};
+function showRecords() {
   $('sheetInput').value = sheet;
-  sheetSays(sheet ? 'Connected. Saved cards go to this sheet.' : '', true);
+  sheetSays(sheet ? 'Connected. Your saved Sampada go to this sheet.' : '', true);
   loadRecords();
-};
+}
+$('open').onclick = () => { stopCamera(); scanJob++; setMode('records'); showRecords(); };
 $('back').onclick = () => startCamera('', true);
 
 function watch() {
@@ -411,7 +464,7 @@ async function scan(src, w, h) {
   if (job !== scanJob) return discard(!d.saved && d.id);   // cancelled meanwhile
 
   if (status !== 200 || !(d.name || d.address || d.issue)) {
-    startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 401 ? 'Enter the access code, then scan again.'
+    startCamera(status === 0 ? 'No connection. Check the internet and scan again.' : status === 401 ? 'Sign in, then scan again.'
       : status === 503 ? 'The scanner server is not set up yet.' : status === 429 ? 'The reader is busy. Wait a minute and scan again.'
       : status === 502 ? 'The reader is not responding. Try again in a moment.' : 'Could not read it. Move closer and avoid glare.', true);
     return;
@@ -419,7 +472,7 @@ async function scan(src, w, h) {
   $('name').value = d.name; $('address').value = d.address; $('issue').value = d.issue;
   recordId = d.id;
   refresh();
-  const by = (d.source === 'gemini' ? ' Read with Gemini.' : '') + (d.saved ? ' This card was already saved.' : '');
+  const by = (d.source === 'gemini' ? ' Read with Gemini.' : '') + (d.saved ? ' This Sampada was already saved.' : '');
   const doubts = d.doubts.map(f => f === 'issue' ? 'month' : f);
   say((doubts.length ? 'Please check: ' + doubts.join(', ') + '.' : 'Check the details, then save.') + by, !doubts.length);
   setMode('result');
@@ -452,8 +505,8 @@ $('save').onclick = async () => {
     status = r.status; d = await r.json();
   } catch (e) {}
   $('save').disabled = false;
-  if (status !== 200) return say(status === 400 ? 'Type a name or an address first.' : status === 404 ? 'This card is no longer in the records. Skip and scan it again.'
-    : 'Not saved. Check the internet and tap Save again.', false);
+  if (status !== 200) return say(status === 400 ? 'Type a name or an address first.' : status === 401 ? 'Sign in, then tap Save again.'
+    : status === 404 ? 'This Sampada is no longer in your record. Discard it and scan it again.' : 'Not saved. Check the internet and tap Save again.', false);
   // wait: the same magazine is still in view and must not be scanned again
   startCamera(d.sheet === 'failed' ? 'Saved, but not in the sheet yet. ' + (d.message || '') : d.sheet === 'ok' ? 'Saved to your sheet. Next one.' : 'Saved. Next one.', true);
   refresh();
@@ -479,9 +532,16 @@ document.addEventListener('visibilitychange', () => {
   if (mode !== 'camera') return;
   if (document.hidden) stopCamera(); else startCamera(note, needMove);
 });
+async function start() {   // asks who is here, shows their counts, and wakes the server before the first scan
+  try {
+    const r = await api('/api/me');
+    if (r.ok) signedIn(await r.json());
+    else if (r.status === 503) { note = 'The scanner server is not set up yet.'; progress(0); }
+  } catch (e) {}
+}
 setInterval(watch, TICK);
 startCamera();
-refresh();   // asks for the code now, shows the counts, and wakes the server before the first scan
+start();
 </script>
 </body>
 </html>
